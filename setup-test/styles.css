@@ -1090,3 +1090,14 @@ button:disabled{opacity:.35;cursor:not-allowed}
 .player-join-buttons{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:20px}
 .player-join-wrap{min-height:100dvh;height:auto;padding:14px;overflow:auto}
 @media(max-width:600px){.player-join-buttons{grid-template-columns:1fr}.player-join-card{padding:18px}}
+
+/* v4 staging: two-choice homepage with permanent player QR */
+.mode-grid-two{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:14px}
+.mode-grid-two .mode-card{min-height:130px}
+.home-join{display:flex;align-items:center;justify-content:center;gap:22px;margin:18px auto 2px;max-width:760px;padding:12px 18px;border:1.5px solid var(--line);background:rgba(47,176,165,.035);border-radius:16px}
+.home-qr{width:142px;height:142px;padding:7px;border-radius:10px;background:white;object-fit:contain;flex:none}
+.home-join-copy h2{margin:0 0 8px;font-size:22px;color:var(--cream)}
+.home-join-copy p{margin:0 0 10px;font-size:13px;color:var(--white)}
+.home-join-link{font-size:12px;color:var(--teal);overflow-wrap:anywhere}
+@media(max-height:760px){.home-card{padding:12px 17px}.home-hero .logo{width:140px}.home-hero h1{font-size:23px}.mode-grid-two .mode-card{min-height:90px;padding:11px}.mode-grid-two .mode-card h2{font-size:20px}.mode-grid-two .mode-card .icon{font-size:22px}.home-join{margin-top:10px;padding:7px}.home-qr{width:105px;height:105px}}
+@media(max-width:650px){.home-join{gap:10px}.home-qr{width:95px;height:95px}.home-join-copy h2{font-size:17px}.home-join-copy p,.home-join-link{font-size:10px}.mode-grid-two .mode-card h2{font-size:18px}}

@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const BUILD = '3.1.1-setup-staging-v3';
+  const BUILD = '3.1.1-staging-home-v4';
   const Q = window.IKT_QUESTIONS;
   const FIREBASE_CONFIG = window.IKT_FIREBASE_CONFIG || {};
   const params = new URLSearchParams(location.search);
@@ -13,8 +13,7 @@
   const app = document.getElementById('app');
 
   const MODES = {
-    nextgen:{label:'NEXT GEN', total:30},
-    oldschool:{label:'OLD SCHOOL', total:30},
+    trivia:{label:'TRIVIA GAME', total:30},
     showdown:{label:'FAMILY SHOWDOWN', total:20}
   };
 
@@ -239,7 +238,7 @@
   let allowUncheckedStart = false;
 
   function questionBank(mode){
-    return mode === 'showdown' ? Q.showdown : Q[mode];
+    return mode === 'showdown' ? Q.showdown : mode === 'trivia' ? [...Q.nextgen,...Q.oldschool] : Q[mode];
   }
   function getQuestion(id){
     for(const bank of [Q.nextgen,Q.oldschool,Q.showdown,Q.bonus,Q.omega]){
@@ -295,7 +294,7 @@
   }
 
   function rosterForMode(){
-    return familyRoster.filter(p => p.playing && (state.mode==='showdown' || p.team===state.mode));
+    return familyRoster.filter(p => p.playing && (state.mode==='showdown' || state.mode==='trivia' || p.team===state.mode));
   }
   function applyRosterToSetup(){
     if(state.phase!=='players') return;
@@ -365,7 +364,7 @@
     applyRosterToSetup();
     if(state.mode==='showdown'){
       if(!state.teams.nextgen.members.length || !state.teams.oldschool.members.length) return;
-    }else if(state.players.length<2) return;
+    }else if(state.players.length<1) return;
     startingGame=true;
     lastSyncStatus='STARTING…';
     try{
@@ -1046,18 +1045,19 @@
   function homeHtml(){
     return `<div class="home-wrap"><section class="home-card">
       <div class="home-hero">
-        <img src="assets/compact_logo.png" class="logo" alt="">
+        <img src="assets/compact_logo.png" class="logo" alt="I KNOW THAT!">
         <h1>THE FAMILY GAME OF THEN, NOW & EVERYTHING IN BETWEEN</h1>
-        <p>Choose a game. The full flow is now wired for testing.</p>
       </div>
-      <div class="mode-grid">
-        <button class="mode-card" data-mode="nextgen" ${(!bootCheckResolved&&!allowUncheckedStart)?'disabled':''}><div class="icon">!</div><div><h2>NEXT GEN</h2><p>Individual game for the younger generation.</p></div><div class="go">START GAME →</div></button>
-        <button class="mode-card" data-mode="oldschool" ${(!bootCheckResolved&&!allowUncheckedStart)?'disabled':''}><div class="icon">◉</div><div><h2>OLD SCHOOL</h2><p>Individual game for the adults.</p></div><div class="go">START GAME →</div></button>
-        <button class="mode-card showdown" data-mode="showdown" ${(!bootCheckResolved&&!allowUncheckedStart)?'disabled':''}><div class="icon">⚡</div><div><h2>FAMILY SHOWDOWN</h2><p>Next Gen vs Old School. Generations collide. Bragging begins.</p></div><div class="go">START SHOWDOWN →</div></button>
+      <div class="mode-grid mode-grid-two">
+        <button class="mode-card" data-mode="trivia" ${(!bootCheckResolved&&!allowUncheckedStart)?'disabled':''}><div class="icon">!</div><div><h2>TRIVIA GAME</h2></div><div class="go">START GAME →</div></button>
+        <button class="mode-card showdown" data-mode="showdown" ${(!bootCheckResolved&&!allowUncheckedStart)?'disabled':''}><div class="icon">⚡</div><div><h2>FAMILY SHOWDOWN</h2></div><div class="go">START SHOWDOWN →</div></button>
+      </div>
+      <div class="home-join">
+        <img class="home-qr" src="assets/scan-to-join-staging.png" alt="QR code for the player registration page">
+        <div class="home-join-copy"><h2>SCAN TO JOIN</h2><p>Open your phone camera and scan to add your name.</p><div class="home-join-link">${esc(location.origin+location.pathname.replace(/[^/]*$/,'')+'player.html')}</div></div>
       </div>
       ${startupError?`<div class="demo-note">${esc(startupError)}</div>`:""}
       ${bootErrorActionsHtml()}
-      <div class="home-bottom"><span class="small-muted">TV: ${esc(displayUrl())} · PLAYERS: ${esc(location.origin+location.pathname.replace(/[^/]*$/,'')+'player.html')}</span></div>
     </section></div>`;
   }
 
@@ -1067,8 +1067,8 @@
     const excluded=state.mode==='showdown'?[]:eligible.slice(15);
     const enough=state.mode==='showdown'
       ? eligible.some(p=>p.team==='nextgen') && eligible.some(p=>p.team==='oldschool')
-      : included.length>=2;
-    const visibleRoster=familyRoster.filter(p=>state.mode==='showdown'||p.team===state.mode);
+      : included.length>=1;
+    const visibleRoster=familyRoster.filter(p=>state.mode==='showdown'||state.mode==='trivia'||p.team===state.mode);
     const names=visibleRoster.map(p=>`<div class="player-chip" style="grid-template-columns:32px minmax(0,1fr) auto auto">
       <span class="player-num">${p.playing?'✓':'–'}</span>
       <span class="player-name">${esc(p.name)}${state.mode==='showdown'?` · ${p.team==='nextgen'?'NEXT GEN':'OLD SCHOOL'}`:''}</span>
