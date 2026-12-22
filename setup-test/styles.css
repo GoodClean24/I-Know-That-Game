@@ -1169,3 +1169,16 @@ button:disabled{opacity:.35;cursor:not-allowed}
 .phone-buzz-host-title{font-size:15px;font-weight:900;color:#e7d4a2}
 .phone-buzz-host-actions{display:flex;flex-wrap:wrap;gap:7px}
 .phone-buzz-host-actions button{flex:1;min-width:150px}
+
+/* Allow the phone to display the buzzer */
+body:has(#phoneBuzzerPanel) {
+  height: auto;
+  min-height: 100dvh;
+  overflow-y: auto;
+}
+
+body:has(#phoneBuzzerPanel) #app {
+  height: auto;
+  min-height: 0;
+}
+
