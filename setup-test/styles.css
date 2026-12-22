@@ -1267,3 +1267,10 @@ body.ikt-phone-buzzer-visible #phoneBuzzButton{min-height:135px}}
 .tv-answer-clock{margin:0 auto 8px;min-width:230px;max-width:100%}
 @media(max-width:1100px){.tv-buzz-person{min-height:54px;padding:7px 5px;gap:5px}.tv-buzz-position{width:27px;height:27px;font-size:15px}.tv-buzz-result{font-size:8px}}
 @media(max-width:760px){.score-control-pinned{min-height:360px}.pinned-standing{max-height:220px}.buzz-sidebar-order-section{min-height:190px}.buzz-sidebar-players-section{min-height:150px}}
+
+/* V16: wrong answer visibly deducts a point in the center of the TV buzz-order row. */
+.tv-buzz-minus{font-weight:1000;font-size:clamp(20px,2.5vw,35px);color:#ff827e;min-width:46px;text-align:center;text-shadow:0 0 12px #a51e2370}
+/* Host sees the prepared question during the TV-only opening countdown.
+   Don't let the Host score/reveal the question before the TV question is published. */
+.host-starting-note{background:#0b3f49;border:1px solid #6bd3bd;color:#d5fff3;text-align:center;font-size:13px;font-weight:900;padding:8px;border-radius:10px;margin:4px 0 8px}
+.host-prestart button:not(#homeBtn){pointer-events:none;opacity:.52}

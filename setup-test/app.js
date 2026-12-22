@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const BUILD = '3.1.1-staging-buzzer-v15';
+  const BUILD = '3.1.1-staging-buzzer-v16';
   const Q = window.IKT_QUESTIONS;
   const FIREBASE_CONFIG = window.IKT_FIREBASE_CONFIG || {};
   const params = new URLSearchParams(location.search);
@@ -1200,7 +1200,7 @@
       case 'home': return homeHtml();
       case 'players': return playersHtml();
       case 'lobby': return gameLobbyHtml();
-      case 'countdown': return `<div class="setup-wrap"><section class="instructions-host"><h1>GET READY TO PLAY!</h1><p style="text-align:center">The TV is counting down from 10. Phones are waiting for the first question.</p><div class="center-actions"><strong class="host-opening-timer" data-opening-countdown>${Math.max(0,Math.ceil((Number(state.gameStartAtMs||0)-Date.now())/1000))}</strong></div></section></div>`;
+      case 'countdown': return questionHostHtml(); // Only TV shows opening countdown; Host can see the prepared question/control layout.
       case 'question': return questionHostHtml();
       case 'special': return specialHostHtml();
       case 'final': return finalHostHtml();
@@ -1529,11 +1529,11 @@
       : '';
     const revealLocked = !state.resolved;
 
-    return `<div class="game-grid with-buzzer-sidebar">
+    return `${state.phase==='countdown'?'<div class="host-starting-note">TV OPENING COUNTDOWN · BUZZERS WAITING</div>':''}<div class="game-grid with-buzzer-sidebar ${state.phase==='countdown'?'host-prestart':''}">
       <aside class="host-buzzer-sidebar">${window.IKT_HOST_BUZZER?.hostHtml()||'<div>PHONE BUZZERS WAITING</div>'}</aside>
       <section class="question-panel">
         <div class="qtop">
-          <div class="qcount">QUESTION <b>${state.questionIndex+1}</b> OF ${state.questionOrder.length}</div>
+
           <div class="qcat">${esc(q.category)}</div>
           <div class="qpts">${points} POINT${points===1?'':'S'}</div>
         </div>
@@ -2436,7 +2436,7 @@
         const isActive=!!active && active===id && (s.mode==='trivia'||s.buzzerWinnerId===v.playerId);
         const name=v.playerName||(s.players||[]).find(p=>p.id===v.playerId)?.name||'PLAYER';
         const familyName=s.mode==='showdown' ? s.teams?.[familyId]?.name||'UNASSIGNED' : '';
-        return `<div class="tv-buzz-person ${attempted?'buzz-wrong':isActive?'buzz-active':''}"><span class="tv-buzz-position">${i+1}</span><div class="tv-buzz-person-name"><strong>${esc(name)}</strong>${familyName?`<small>${esc(familyName)}</small>`:''}</div><span class="tv-buzz-result">${attempted?'✕ WRONG':isActive?'ANSWERING': 'WAITING'}</span></div>`;
+        return `<div class="tv-buzz-person ${attempted?'buzz-wrong':isActive?'buzz-active':''}"><span class="tv-buzz-position">${i+1}</span><div class="tv-buzz-person-name"><strong>${esc(name)}</strong>${familyName?`<small>${esc(familyName)}</small>`:''}</div>${attempted?'<strong class="tv-buzz-minus">−1</strong>':''}<span class="tv-buzz-result">${attempted?'✕ WRONG':isActive?'ANSWERING': 'WAITING'}</span></div>`;
       }).join('')||'<div class="tv-buzz-placeholder">Players are reading the question. Buzzers open automatically.</div>'}</div>
     </aside>`;
   }
