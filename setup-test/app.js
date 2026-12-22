@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const BUILD = '3.1.1-staging-family-announcements-v21';
+  const BUILD = '3.1.1-staging-family-tv-v22';
   const Q = window.IKT_QUESTIONS;
   const FIREBASE_CONFIG = window.IKT_FIREBASE_CONFIG || {};
   const params = new URLSearchParams(location.search);
@@ -2539,20 +2539,29 @@
   }
 
   function tvBuzzOrderPanel(s){
-    const ordered=s.buzzOrder||[];
-    const active=s.mode==='showdown'?s.activeTeam:s.activePlayer;
+    const familyMode=s.mode==='showdown';
+    const seenFamilies=new Set();
+    // TV displays each family's first eligible buzz, not members' individual identities.
+    // The Host and gameplay continue to use the original, unmodified buzzOrder.
+    const ordered=(s.buzzOrder||[]).filter(v=>{
+      if(!familyMode)return true;
+      const familyId=s.teamAssignments?.[v.playerId];
+      if(!familyId||!s.teams?.[familyId]||seenFamilies.has(familyId))return false;
+      if(Number(s.lateJoinEligibleFrom?.[v.playerId]??0)>s.questionIndex)return false;
+      seenFamilies.add(familyId);
+      return true;
+    });
+    const active=familyMode?s.activeTeam:s.activePlayer;
     return `<aside class="tv-score-panel tv-buzz-panel"><div class="tv-score-title">BUZZ ORDER</div>
       <div class="tv-buzz-description">${ordered.length?'FIRST BUZZ WINS THE TURN':'WAITING FOR BUZZERS'}</div>
       <div class="tv-buzz-players">${ordered.map((v,i)=>{
-        const familyId=s.teamAssignments?.[v.playerId];
-        const id=s.mode==='showdown'?familyId:v.playerId;
-        const attempted=s.mode==='showdown'?s.attemptedTeams?.includes(id):s.attemptedPlayers?.includes(id);
-        const selected=!!active && active===id && (!s.buzzerWinnerId||s.buzzerWinnerId===v.playerId);
-        // In Family Showdown, one person claims the turn for their family.
-        const isActive=!!active && active===id && (s.mode==='trivia'||s.buzzerWinnerId===v.playerId);
-        const name=v.playerName||(s.players||[]).find(p=>p.id===v.playerId)?.name||'PLAYER';
-        const familyName=s.mode==='showdown' ? s.teams?.[familyId]?.name||'UNASSIGNED' : '';
-        return `<div class="tv-buzz-person ${attempted?'buzz-wrong':isActive?'buzz-active':''}"><span class="tv-buzz-position">${i+1}</span><div class="tv-buzz-person-name"><strong>${esc(name)}</strong>${familyName?`<small>${esc(familyName)}</small>`:''}</div>${attempted?'<strong class="tv-buzz-minus">−1</strong>':''}<span class="tv-buzz-result">${attempted?'✕ WRONG':isActive?'ANSWERING': 'WAITING'}</span></div>`;
+        const id=familyMode?s.teamAssignments?.[v.playerId]:v.playerId;
+        const attempted=familyMode?s.attemptedTeams?.includes(id):s.attemptedPlayers?.includes(id);
+        const isActive=!!active && active===id;
+        const name=familyMode
+          ? s.teams?.[id]?.name||'FAMILY'
+          : v.playerName||(s.players||[]).find(p=>p.id===v.playerId)?.name||'PLAYER';
+        return `<div class="tv-buzz-person ${attempted?'buzz-wrong':isActive?'buzz-active':''}"><span class="tv-buzz-position">${i+1}</span><div class="tv-buzz-person-name"><strong>${esc(name)}</strong></div>${attempted?'<strong class="tv-buzz-minus">−1</strong>':''}<span class="tv-buzz-result">${attempted?'✕ WRONG':isActive?'ANSWERING': 'WAITING'}</span></div>`;
       }).join('')||'<div class="tv-buzz-placeholder">Players are reading the question. Buzzers open automatically.</div>'}</div>
     </aside>`;
   }
