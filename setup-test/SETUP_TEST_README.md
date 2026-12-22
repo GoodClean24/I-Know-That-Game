@@ -44,3 +44,7 @@ The bundled `firestore.rules` is a SOURCE FILE only; it is **not** the published
 6. TV with no active game shows connect screen, not stale result.
 7. Showdown with one phone in each generation.
 8. Disconnect Host Wi-Fi at load; after 10s timeout confirm Retry and Continue Without Saved Game are displayed and mode buttons disabled until resolved/confirmed.
+
+
+## v7 update
+Family Showdown has a 30-second discussion timer after manual family BUZZED selection; hints extend by 5 seconds each during the answer, and timeouts deduct one point. See CHANGELOG_V7.md.

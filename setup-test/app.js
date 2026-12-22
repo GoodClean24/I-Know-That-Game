@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const BUILD = '3.1.1-staging-families-v6';
+  const BUILD = '3.1.1-staging-families-v7';
   const Q = window.IKT_QUESTIONS;
   const FIREBASE_CONFIG = window.IKT_FIREBASE_CONFIG || {};
   const params = new URLSearchParams(location.search);
@@ -200,6 +200,8 @@
       teamCount:2,
       teamAssignments:{},
       attemptedTeams:[],
+      familyTimerDeadlineMs:null,
+      familyTimerRemainingMs:null,
       questionIndex:0,
       questionOrder:[],
       currentQuestion:null,
@@ -229,6 +231,7 @@
   let tvPreviewOpen = false;
   let connectWatcher = null;
   let rapidTimerHandle = null;
+  let familyTimeoutBusy = false;
   let lastSyncStatus = cloud.enabled ? 'READY' : 'FIREBASE OFF';
   let lastSyncError = '';
   let startupDecision = false;
@@ -256,6 +259,51 @@
   function currentPoints(){
     return 1;
   }
+
+  // A single synced deadline drives the Host and TV displays without writing to
+  // Firestore on every tick. Only the Host decides when a timeout deducts points.
+  function familySeconds(s=state){
+    if(s.mode!=='showdown' || !s.activeTeam || s.resolved) return null;
+    const ms=s.familyTimerDeadlineMs!=null
+      ? Math.max(0,Number(s.familyTimerDeadlineMs)-Date.now())
+      : Math.max(0,Number(s.familyTimerRemainingMs||0));
+    return Math.ceil(ms/1000);
+  }
+  function stopFamilyClock(){
+    state.familyTimerDeadlineMs=null;
+    state.familyTimerRemainingMs=null;
+  }
+  function freezeFamilyClock(){
+    if(state.familyTimerDeadlineMs!=null){
+      state.familyTimerRemainingMs=Math.max(0,state.familyTimerDeadlineMs-Date.now());
+      state.familyTimerDeadlineMs=null;
+    }
+  }
+  function resumeFamilyClock(){
+    if(state.activeTeam && !state.resolved && state.familyTimerDeadlineMs==null && state.familyTimerRemainingMs!=null){
+      state.familyTimerDeadlineMs=Date.now()+state.familyTimerRemainingMs;
+      state.familyTimerRemainingMs=null;
+    }
+  }
+  function refreshFamilyClockDisplays(){
+    for(const el of document.querySelectorAll('[data-family-countdown]')){
+      // The Host uses its local state, while the independent TV uses its
+      // received Firestore snapshot. Preview always uses local state.
+      const current=VIEW==='tv' ? tvState : state;
+      if(!current)continue;
+      const sec=familySeconds(current);
+      el.textContent=sec===null?'--':`${sec}s`;
+      el.classList.toggle('timer-urgent',sec!==null && sec<=10);
+    }
+    if(VIEW==='host' && state.mode==='showdown' && state.phase==='question' &&
+       state.activeTeam && !state.resolved && !familyEditDraft &&
+       state.tvOverride!=='pause' && state.familyTimerDeadlineMs!=null &&
+       familySeconds(state)===0 && !familyTimeoutBusy){
+      familyTimeoutBusy=true;
+      wrongFamily(true).finally(()=>{familyTimeoutBusy=false;});
+    }
+  }
+  setInterval(refreshFamilyClockDisplays,200);
 
   async function sync(){
     state.updatedAtMs = Date.now();
@@ -289,6 +337,12 @@
     // Undo reverses the last GAME action without changing whether the TV is
     // currently showing the score or paused.
     state.tvOverride = currentTvOverride;
+    if(state.mode==='showdown' && state.activeTeam && !state.resolved){
+      // Restoring an expired attempt must not instantly time it out again.
+      const remaining=familySeconds(state);
+      state.familyTimerDeadlineMs=Date.now()+Math.max(10000,(remaining??30)*1000);
+      state.familyTimerRemainingMs=null;
+    }
     await sync();
   }
 
@@ -356,6 +410,7 @@
     state.resolution='';
     state.resultOverlay=null;
     state.stealTeam=null;
+    stopFamilyClock();
     if(state.mode==='showdown'){state.activeTeam=null;state.attemptedTeams=[];}
   }
 
@@ -387,6 +442,10 @@
     if(state.hintsUsed.includes(n)) return;
     snapshotForUndo();
     state.hintsUsed.push(n);
+    if(state.mode==='showdown' && state.activeTeam && !state.resolved){
+      if(state.familyTimerDeadlineMs!=null)state.familyTimerDeadlineMs+=5000;
+      else if(state.familyTimerRemainingMs!=null)state.familyTimerRemainingMs+=5000;
+    }
     await sync();
   }
   async function revealAnswer(){
@@ -473,6 +532,7 @@
     if(state.resolved) return;
     snapshotForUndo();
 
+    stopFamilyClock();
     state.resolved=true;
     state.revealed=true;
     state.resolution='NO POINTS';
@@ -482,25 +542,32 @@
 
   async function claimFamily(team){
     if(state.mode!=='showdown'||state.resolved||state.activeTeam||!state.teams[team]||state.attemptedTeams.includes(team)||!state.teams[team].members.length)return;
-    snapshotForUndo();state.activeTeam=team;state.resultOverlay=null;state.resolution=state.teams[team].name+' ANSWERING';await sync();
+    snapshotForUndo();
+    state.activeTeam=team;
+    state.familyTimerDeadlineMs=Date.now()+30000;
+    state.familyTimerRemainingMs=null;
+    state.resultOverlay=null;state.resolution=state.teams[team].name+' ANSWERING';await sync();
   }
   async function awardTeam(team){
     if(state.resolved || team!==state.activeTeam||!state.teams[team])return;
+    if(familySeconds(state)===0){await wrongFamily(true);return;}
     snapshotForUndo();
+    stopFamilyClock();
     state.teams[team].score+=1;
     state.resolved=true;state.revealed=true;
     state.resolution=`${state.teams[team].name} +1`;
     await revealThenResult(`${state.teams[team].name} +1`,'POINT AWARDED','score');
   }
-  async function wrongFamily(){
+  async function wrongFamily(timedOut=false){
     const team=state.activeTeam;
     if(!team||state.resolved||state.attemptedTeams.includes(team))return;
     snapshotForUndo();
+    stopFamilyClock();
     state.teams[team].score-=1;
     state.attemptedTeams.push(team);
     state.activeTeam=null;
-    state.resolution=state.teams[team].name+' -1 · NEXT FAMILY MAY ANSWER';
-    addResultOverlay('✕',`${state.teams[team].name} -1 · WRONG`,'wrong');
+    state.resolution=state.teams[team].name+(timedOut?' -1 · TIME UP':' -1 · NEXT FAMILY MAY ANSWER');
+    addResultOverlay('✕',`${state.teams[team].name} -1 · ${timedOut?'TIME UP':'WRONG'}`,'wrong');
     if(Object.entries(state.teams).every(([k,t])=>!t.members.length||state.attemptedTeams.includes(k))){
       state.resolved=true;state.revealed=true;
     }
@@ -529,12 +596,19 @@
     state.resolution='';
     state.stealTeam=null;
     state.resultOverlay=null;
+    stopFamilyClock();
+    if(state.mode==='showdown'){state.activeTeam=null;state.attemptedTeams=[];}
     await sync();
   }
   async function toggleTvOverride(type){
     // Score and Pause are display controls, not gameplay actions, so they do
     // not belong in the Undo history.
+    const wasPaused=state.tvOverride==='pause';
     state.tvOverride = state.tvOverride===type ? '' : type;
+    if(state.mode==='showdown' && state.activeTeam){
+      if(state.tvOverride==='pause')freezeFamilyClock();
+      else if(wasPaused && !familyEditDraft)resumeFamilyClock();
+    }
     await sync();
     // During local/demo testing, automatically surface the TV so the control
     // visibly does something even without a second device connected.
@@ -1119,12 +1193,13 @@
   // question, scores, attempts, and TV state remain untouched until SAVE.
   function beginFamilyEdit(){
     if(state.mode!=='showdown'||!['question','special'].includes(state.phase))return;
+    freezeFamilyClock();
     familyEditDraft={
       teams:deepClone(state.teams),
       count:Number(state.teamCount)||Object.keys(state.teams).length,
       assignments:deepClone(state.teamAssignments)
     };
-    renderHost();
+    sync();
   }
   function editFamiliesHtml(){
     const d=familyEditDraft;
@@ -1193,6 +1268,7 @@
     state.teamAssignments=d.assignments;
     state.teamCount=d.count;
     familyEditDraft=null;
+    if(state.tvOverride!=='pause')resumeFamilyClock();
     await sync();
   }
 
@@ -1319,6 +1395,7 @@
       <div class="team-standing-list">${Object.entries(state.teams).sort((a,b)=>b[1].score-a[1].score).map(([id,t])=>`<div class="team-score-card"><span class="tname">${esc(t.name)}</span><span class="tscore">${t.score}</span></div>`).join('')}</div>
       ${state.resolved?'<div class="small-muted" style="text-align:center">Question complete.</div>':state.activeTeam?`
         <div class="small-muted" style="text-align:center">${esc(state.teams[state.activeTeam].name)} is answering</div>
+        <div class="family-clock"><span>FAMILY DISCUSSION</span><strong data-family-countdown>${familySeconds(state)}s</strong></div>
         <button class="teal-btn" data-award-team="${state.activeTeam}">✓ SHOW ANSWER ON TV · +1</button>
         <button class="wrong-btn" id="wrongFamily">✕ WRONG · −1 / NEXT FAMILY</button>
       `:`<div class="small-muted" style="text-align:center">Which family buzzed? Select them below. Phone buzz order will be integrated later.</div>
@@ -1327,7 +1404,7 @@
       <button class="secondary" id="passQ" ${state.resolved?'disabled':''}>PASS · NOBODY KNOWS</button>
       <div class="resolution ${state.resolved?'done':''}">${esc(state.resolution||'WAITING FOR FIRST BUZZ')}</div>
       <button class="primary next-button" id="nextQ" ${ready?'':'disabled'}>NEXT QUESTION →</button>
-      <div class="gate">${ready?'Question complete.':'One answer attempt per family, +1 correct, −1 wrong. 30-second automated timer comes with buzzer integration.'}</div>
+      <div class="gate">${ready?'Question complete.':'Each family has one 30-second discussion attempt. Hints add 5 seconds while answering. A timeout costs −1.'}</div>
     </aside>`;
   }
   function specialHostHtml(){
@@ -1789,7 +1866,7 @@
   }
   function bindHost(){
     document.getElementById('editFamiliesBtn')?.addEventListener('click',beginFamilyEdit);
-    document.getElementById('cancelFamilyEdit')?.addEventListener('click',()=>{familyEditDraft=null;renderHost();});
+    document.getElementById('cancelFamilyEdit')?.addEventListener('click',()=>{familyEditDraft=null;if(state.tvOverride!=='pause')resumeFamilyClock();sync();});
     document.getElementById('saveFamilyEdit')?.addEventListener('click',saveFamilyEdit);
     document.getElementById('editApplyFamilyCount')?.addEventListener('click',()=>{captureEditNames();changeEditCount(Number(document.getElementById('editFamilyCount').value));});
     document.querySelectorAll('[data-edit-assign]').forEach(el=>el.addEventListener('change',()=>{
@@ -1886,7 +1963,7 @@
     document.querySelectorAll('[data-award-player]').forEach(b=>b.addEventListener('click',()=>awardIndividual(b.dataset.awardPlayer)));
     document.querySelectorAll('[data-award-team]').forEach(b=>b.addEventListener('click',()=>awardTeam(b.dataset.awardTeam)));
     document.querySelectorAll('[data-claim-family]').forEach(b=>b.addEventListener('click',()=>claimFamily(b.dataset.claimFamily)));
-    document.getElementById('wrongFamily')?.addEventListener('click',wrongFamily);
+    document.getElementById('wrongFamily')?.addEventListener('click',()=>wrongFamily(false));
     document.getElementById('passQ')?.addEventListener('click',passQuestion);
     document.getElementById('nextQ')?.addEventListener('click',nextQuestion);
 
@@ -2108,7 +2185,7 @@
   function questionTVHtml(s){
     const q=s.currentQuestion;
     const pts=1;
-    const turn=s.mode==='showdown'?`<div class="turn-banner">${s.activeTeam ? `${esc(s.teams[s.activeTeam]?.name||'FAMILY')} IS ANSWERING` : 'WAITING FOR A FAMILY TO BUZZ'}</div>`:'';
+    const turn=s.mode==='showdown'?`<div class="turn-banner">${s.activeTeam ? `${esc(s.teams[s.activeTeam]?.name||'FAMILY')} IS ANSWERING` : 'WAITING FOR A FAMILY TO BUZZ'}</div>${s.activeTeam&&!s.resolved?`<div class="family-clock tv-family-clock"><span>DISCUSS & ANSWER</span><strong data-family-countdown>${familySeconds(s)}s</strong></div>`:''}`:'';
     return `<div class="tv-pad">${headerTV()}<main class="tv-main-grid"><section class="tv-card"><div class="tv-qtop"><div class="tv-qcount">QUESTION ${s.questionIndex+1} OF ${s.questionOrder.length}</div><div class="tv-qcat">${esc(q?.category||'')}</div><div class="tv-points">${pts} POINT${pts===1?'':'S'}</div></div><div class="tv-qbody">${turn}<div class="tv-question">${esc(q?.question||'')}</div>
       ${s.hintsUsed.includes(1)?`<div class="tv-hint"><div class="label">HINT 1</div><div class="copy">${esc(q.hint1)}</div></div>`:''}
       ${s.hintsUsed.includes(2)?`<div class="tv-hint"><div class="label">HINT 2</div><div class="copy">${esc(q.hint2||'')}</div></div>`:''}
