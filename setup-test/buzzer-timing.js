@@ -267,7 +267,9 @@
    * One atomic RTDB write establishes the round. roundStartAt is resolved by
    * Firebase's server; no Host clock estimate is used to determine open time.
    */
-  async function createRound(hostId = 'host', eligiblePlayerIds = []) {
+  async function createRound(hostId = 'host', eligiblePlayerIds = [], readingMs = READING_MS) {
+    // Configurable pre-buzz reading only. Original settlement/calibration rules remain unchanged.
+    readingMs = Number.isInteger(readingMs) && readingMs >= 1000 && readingMs <= 10000 ? readingMs : READING_MS;
     const root = requireDb().ref();
     const roundRef = requireDb().ref(`rounds/${GAME_CODE}`).push();
     const roundId = roundRef.key;
@@ -278,7 +280,7 @@
       hostId,
       eligiblePlayerIds: eligiblePlayerIds.reduce((a, id) => { a[id] = true; return a; }, {}),
       roundStartAt: firebase.database.ServerValue.TIMESTAMP,
-      readingMs: READING_MS,
+      readingMs,
       status: 'reading'
     };
     updates[`sessions/${GAME_CODE}`] = {
@@ -289,7 +291,7 @@
     };
 
     await root.update(updates);
-    return { roundId, readingMs: READING_MS, eligiblePlayerIds };
+    return { roundId, readingMs, eligiblePlayerIds };
   }
 
   function watchRound(roundId, onRound) {

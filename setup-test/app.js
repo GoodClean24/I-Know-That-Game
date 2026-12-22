@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const BUILD = '3.1.1-staging-latejoin-v17';
+  const BUILD = '3.1.1-staging-fixes-v18';
   const Q = window.IKT_QUESTIONS;
   const FIREBASE_CONFIG = window.IKT_FIREBASE_CONFIG || {};
   const params = new URLSearchParams(location.search);
@@ -210,6 +210,7 @@
       familyTimerRemainingMs:null,
       familyTimerSeconds:30,
       triviaTimerSeconds:15,
+      buzzerReadSeconds:5,
       activePlayer:null,
       attemptedPlayers:[],
       triviaIntroDeadlineMs:null,
@@ -296,6 +297,15 @@
     const v=answerTimerSetting();
     return `<div class="host-timer-setting"><label for="hostTimerSeconds"><strong>ANSWER TIMER</strong></label><button class="secondary" data-timer-step="-5" ${v<=5?'disabled':''}>− 5s</button><span class="timer-setting-value">${v}s</span><button class="secondary" data-timer-step="5" ${v>=120?'disabled':''}>+ 5s</button><span class="small-muted">Applies to the next turn</span></div>`;
   }
+  function buzzerReadSettingHtml(){
+    const seconds=Math.max(1,Math.min(10,Number(state.buzzerReadSeconds??5)));
+    return `<div class="host-timer-setting"><label><strong>BEFORE BUZZERS OPEN</strong></label><button class="secondary" data-buzzer-read-step="-1" ${seconds<=1?'disabled':''}>− 1s</button><span class="timer-setting-value">${seconds}s</span><button class="secondary" data-buzzer-read-step="1" ${seconds>=10?'disabled':''}>+ 1s</button><span class="small-muted">Question reading time · next question</span></div>`;
+  }
+  async function setBuzzerReadSeconds(n){
+    if(!Number.isInteger(n)||n<1||n>10)return;
+    state.buzzerReadSeconds=n;
+    await sync();
+  }
   async function setTimerSeconds(n){
     if(!Number.isInteger(n) || n<5 || n>120 || n%5!==0)return;
     const k=state.mode==='showdown'?'familyTimerSeconds':'triviaTimerSeconds';
@@ -334,15 +344,15 @@
     state.triviaAnswerDeadlineMs=deadline;
     state.triviaTimerRemainingMs=null;
   }
-  async function claimTriviaPlayer(id){
+  async function claimTriviaPlayer(id, queued=false){
     if(state.mode!=='trivia'||state.resolved||state.revealed||state.activePlayer||state.attemptedPlayers.includes(id)||!state.players.some(p=>p.id===id))return;
     snapshotForUndo();
     state.activePlayer=id;
     state.triviaTimerStage='answer';
     state.triviaTurnDurationSeconds=Number(state.triviaTimerSeconds||15);
     state.triviaIntroDeadlineMs=null;
-    state.answerStartsAtMs=Date.now()+3000;
-    state.triviaAnswerDeadlineMs=state.answerStartsAtMs+state.triviaTurnDurationSeconds*1000;
+    state.answerStartsAtMs=queued?null:Date.now()+3000;
+    state.triviaAnswerDeadlineMs=(state.answerStartsAtMs||Date.now())+state.triviaTurnDurationSeconds*1000;
     state.triviaTimerRemainingMs=null;
     state.resolution=state.players.find(p=>p.id===id).name+' BUZZED';
     await sync();
@@ -360,13 +370,13 @@
     state.activePlayer=null;
     state.buzzerWinnerId=null;
     state.resolution=`${p.name.toUpperCase()} −1 · ${timedOut?'TIME UP':'WRONG'}`;
-    addResultOverlay('✕',`${p.name.toUpperCase()} −1 · ${timedOut?'TIME UP':'WRONG'}`,'wrong');
+    state.resultOverlay=null; // The TV buzz-order row shows the deduction without obscuring the next turn.
     if(state.players.every(x=>state.attemptedPlayers.includes(x.id))){
       state.resolved=true;
       state.revealed=true;
     }
+    if(!state.resolved && advanceQueuedBuzz())return;
     await sync();
-    if(!state.resolved)advanceQueuedBuzz();
   }
   function stopFamilyClock(){
     state.familyTimerDeadlineMs=null;
@@ -721,12 +731,12 @@
     await revealThenResult('NO POINTS','NO POINTS AWARDED','neutral');
   }
 
-  async function claimFamily(team,playerName=''){
+  async function claimFamily(team,playerName='',queued=false){
     if(state.mode!=='showdown'||state.resolved||state.activeTeam||!state.teams[team]||state.attemptedTeams.includes(team)||!state.teams[team].members.length)return;
     snapshotForUndo();
     state.activeTeam=team;
-    state.answerStartsAtMs=Date.now()+3000;
-    state.familyTimerDeadlineMs=state.answerStartsAtMs+Number(state.familyTimerSeconds||30)*1000;
+    state.answerStartsAtMs=queued?null:Date.now()+3000;
+    state.familyTimerDeadlineMs=(state.answerStartsAtMs||Date.now())+Number(state.familyTimerSeconds||30)*1000;
     state.familyTimerRemainingMs=null;
     state.resultOverlay=null;state.resolution=playerName ? `${playerName} BUZZED FOR ${state.teams[team].name}` : state.teams[team].name+' ANSWERING';await sync();
   }
@@ -751,12 +761,12 @@
     state.activeTeam=null;
     state.buzzerWinnerId=null;
     state.resolution=state.teams[team].name+(timedOut?' -1 · TIME UP':' -1 · NEXT FAMILY MAY ANSWER');
-    addResultOverlay('✕',`${state.teams[team].name} -1 · ${timedOut?'TIME UP':'WRONG'}`,'wrong');
+    state.resultOverlay=null; // No full-screen hold between queued family attempts.
     if(Object.entries(state.teams).every(([k,t])=>!t.members.length||state.attemptedTeams.includes(k))){
       state.resolved=true;state.revealed=true;
     }
+    if(!state.resolved && advanceQueuedBuzz())return;
     await sync();
-    if(!state.resolved)advanceQueuedBuzz();
   }
   function advanceQueuedBuzz(){
     if(state.resolved||state.activePlayer||state.activeTeam)return;
@@ -765,10 +775,11 @@
       const family=state.teamAssignments[p.playerId];
       return !!family&&!!state.teams[family]?.members.length&&!state.attemptedTeams.includes(family)&&Number(state.lateJoinEligibleFrom?.[p.playerId]??0)<=state.questionIndex;
     });
-    if(!next)return; // Host manual backup remains if no queued eligible buzzes.
+    if(!next)return false; // Host manual backup remains if no queued eligible buzzes.
     state.buzzerWinnerId=next.playerId;
-    if(state.mode==='trivia')void claimTriviaPlayer(next.playerId);
-    else void claimFamily(state.teamAssignments[next.playerId],next.playerName);
+    if(state.mode==='trivia')void claimTriviaPlayer(next.playerId,true);
+    else void claimFamily(state.teamAssignments[next.playerId],next.playerName,true);
+    return true;
   }
 
   async function nextQuestion(){
@@ -1336,7 +1347,7 @@
         <p>Check the phones on the left. The question will stay hidden on the Host and TV until you start.</p>
         <div class="lobby-roster-note">${players.length} PLAYER${players.length===1?'':'S'} REGISTERED ${state.mode==='showdown'?'· '+Object.keys(state.teams).length+' FAMILIES':''}</div>
         <button class="primary lobby-start" id="lobbyStart" data-action="start-game">▶ START GAME</button>
-        <div class="small-muted">The TV will count down from 10 once, then display Question 1. Phones unlock after the hidden 5-second reading period.</div>
+        <div class="small-muted">The TV counts down from 10 once, then displays Question 1. You can change the hidden reading delay during gameplay.</div>
         <button class="secondary" id="lobbyBack">← EDIT ${state.mode==='showdown'?'FAMILIES':'PLAYERS'}</button>
       </section>
       <aside class="host-buzzer-sidebar lobby-buzzer-sidebar">${window.IKT_HOST_BUZZER?.hostHtml()||'Waiting for phones…'}</aside>
@@ -1660,13 +1671,14 @@
         </div>
 
         ${timerSettingHtml()}
+        ${buzzerReadSettingHtml()}
         <div class="sub-controls">
           <button class="secondary" id="changeQ">↻ CHANGE QUESTION</button>
           <button class="secondary" id="undoBtn" ${history.length?'':'disabled'}>↶ UNDO</button>
           <button class="secondary" id="adjustScoresBtn">± ADJUST SCORES</button>
           <button class="secondary" id="showScore">${state.tvOverride==='scoreboard'?'← RETURN TO QUESTION':'▤ SHOW SCORE'}</button>
           <button class="secondary" id="pauseTv">${state.tvOverride==='pause'?'▶ RESUME TV':'Ⅱ PAUSE TV'}</button>
-          ${state.mode==='showdown'?'<button class="secondary" id="editFamiliesBtn">✎ EDIT FAMILIES</button>':'<button class="secondary" id="specialsBtn">★ SPECIALS</button>'}
+          ${state.mode==='showdown'?'<button class="secondary" id="editFamiliesBtn">✎ EDIT FAMILIES</button>':''}
         </div>
       </section>
 
@@ -2316,7 +2328,7 @@
       startupError='';
       renderHost();
     });
-    document.getElementById('tvPreviewBtn')?.addEventListener('click',openTVPreview);
+    // Handled by one delegated click listener so Host redraws cannot drop TV PREVIEW.
 
     document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',()=>setMode(b.dataset.mode)));
 
@@ -2332,6 +2344,7 @@
     document.getElementById('lobbyBack')?.addEventListener('click',async()=>{if(state.phase==='lobby'){state.phase='players';await sync();}});
 
     document.querySelectorAll('[data-timer-step]').forEach(b=>b.addEventListener('click',()=>setTimerSeconds(answerTimerSetting()+Number(b.dataset.timerStep))));
+    document.querySelectorAll('[data-buzzer-read-step]').forEach(b=>{ b.addEventListener('click',()=>{ const n=Number(state.buzzerReadSeconds??5)+Number(b.dataset.buzzerReadStep); void setBuzzerReadSeconds(Math.max(1,Math.min(10,n))); }); });
     document.getElementById('hint1')?.addEventListener('click',()=>useHint(1));
     document.getElementById('hint2')?.addEventListener('click',()=>useHint(2));
     document.getElementById('reveal')?.addEventListener('click',revealAnswer);
@@ -2341,7 +2354,6 @@
     document.getElementById('cancelPhoneBuzzers')?.addEventListener('click',()=>window.IKT_HOST_BUZZER?.cancelRound());
     document.getElementById('showScore')?.addEventListener('click',()=>toggleTvOverride('scoreboard'));
     document.getElementById('pauseTv')?.addEventListener('click',()=>toggleTvOverride('pause'));
-    document.getElementById('specialsBtn')?.addEventListener('click',showSpecialMenu);
     document.getElementById('wrongGuess')?.addEventListener('click',wrongGuess);
     document.querySelectorAll('[data-award-player]').forEach(b=>b.addEventListener('click',()=>awardIndividual(b.dataset.awardPlayer)));
     document.querySelectorAll('[data-award-team]').forEach(b=>b.addEventListener('click',()=>awardTeam(b.dataset.awardTeam)));
@@ -2409,7 +2421,12 @@
   }
 
   /* ---------------- TV PREVIEW ---------------- */
+  if(VIEW==='host')document.addEventListener('click',event=>{
+    if(event.target.closest('#tvPreviewBtn')){event.preventDefault();openTVPreview();}
+  });
   function openTVPreview(){
+    const existing=document.getElementById('tvPreviewOverlay');
+    if(existing){tvPreviewOpen=true;renderTVPreview();return;}
     tvPreviewOpen=true;
     const o=document.createElement('div');o.id='tvPreviewOverlay';o.className='overlay';
     o.innerHTML=`<div class="tv-preview-shell"><div class="tv-preview-bar"><span>BUILT-IN TV PREVIEW · ${state.code||'NO SESSION'}</span><div><button class="secondary" id="clearTvOverride" ${state.tvOverride?'':'disabled'}>RETURN TO GAME</button> <button class="secondary" id="closeTvPreview">CLOSE</button></div></div><div class="tv-preview-body" id="tvPreviewBody"></div></div>`;

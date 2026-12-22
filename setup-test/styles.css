@@ -1294,3 +1294,20 @@ body.ikt-phone-buzzer-visible #phoneBuzzButton{min-height:135px}}
 .tv-late-join p{font-size:clamp(13px,1.7vw,22px);margin:0}
 .tv-late-join-qr{height:min(49vh,360px);max-width:60vw;aspect-ratio:1;object-fit:contain;background:white;padding:8px;border-radius:12px}
 @media(max-width:700px){.late-join-grid{grid-template-columns:1fr}.tv-late-join-qr{height:39vh}}
+
+/* v18 — Keep lobby and first countdown inside actual preview viewport. */
+.tv-root .tv-opening{
+  width:100%;height:100%;min-height:0;box-sizing:border-box;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:clamp(6px,1.8vh,18px);padding:clamp(12px,3vh,26px);
+  overflow:hidden;text-align:center;
+  font-size:clamp(18px,2.4vw,36px);
+}
+.tv-root .tv-opening img{width:min(28vw,230px);height:auto;max-height:30%;object-fit:contain;flex-shrink:1;min-height:0}
+.tv-root .tv-opening strong{font-size:clamp(50px,11vh,120px);line-height:1;flex:none}
+.tv-root .tv-preparing p{font-size:clamp(12px,1.4vw,20px);margin:0;line-height:1.25}
+.tv-preview-body .tv-opening{gap:10px;padding:12px;font-size:clamp(16px,2vw,29px)}
+.tv-preview-body .tv-opening img{width:min(20vw,190px);max-height:28%}
+.tv-preview-body .tv-opening strong{font-size:clamp(54px,9vh,100px)}
+/* Keep the second answerer visible immediately, no blank or null countdown. */
+.host-timer-setting{flex-wrap:wrap}

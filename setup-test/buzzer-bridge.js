@@ -109,11 +109,12 @@
     h.error='';h.status='OPENING BUZZERS…';h.order=[];h.busy=true;h.paint();const seq=++h.seq;
     try{
       await B.calibrate('host-v15');
-      const made=await B.createRound('host-v15',ids);
+      const readMs=Math.round(Math.max(1,Math.min(10,Number(h.getState?.()?.buzzerReadSeconds??5)))*1000);
+      const made=await B.createRound('host-v15',ids,readMs);
       if(seq!==h.seq)return;
       h.cancelWatch=B.watchRound(made.roundId,round=>{
         if(h.round||seq!==h.seq)return;
-        h.round=round;h.status='5 SECONDS TO READ THE QUESTION…';h.paint();
+        h.round=round;h.status=`${Math.round(Number(round.readingMs||5000)/1000)} SECONDS TO READ THE QUESTION…`;h.paint();
         h.settle=B.settleRound(round.roundId,round.buzzerOpensAt,{eligiblePlayerIds:ids,onFirstBuzz:()=>{h.status='BUZZ RECEIVED — CHECKING ORDER';h.paint();}});
         h.settle.promise.then(async result=>{
           if(seq!==h.seq||result.cancelled)return;
