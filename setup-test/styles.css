@@ -1274,3 +1274,21 @@ body.ikt-phone-buzzer-visible #phoneBuzzButton{min-height:135px}}
    Don't let the Host score/reveal the question before the TV question is published. */
 .host-starting-note{background:#0b3f49;border:1px solid #6bd3bd;color:#d5fff3;text-align:center;font-size:13px;font-weight:900;padding:8px;border-radius:10px;margin:4px 0 8px}
 .host-prestart button:not(#homeBtn){pointer-events:none;opacity:.52}
+
+/* Keep opening countdown fully visible */
+.tv-opening {
+  min-height: 0;
+  height: 100%;
+  gap: 14px;
+  padding: 12px;
+}
+
+.tv-opening img {
+  width: min(25vw, 220px);
+  max-height: 20%;
+}
+
+.tv-opening strong {
+  font-size: clamp(70px, 10vh, 140px);
+}
+
