@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const BUILD = '3.1.1-staging-timers-v8';
+  const BUILD = '3.1.1-staging-timers-v9';
   const Q = window.IKT_QUESTIONS;
   const FIREBASE_CONFIG = window.IKT_FIREBASE_CONFIG || {};
   const params = new URLSearchParams(location.search);
@@ -203,7 +203,7 @@
       familyTimerDeadlineMs:null,
       familyTimerRemainingMs:null,
       familyTimerSeconds:30,
-      triviaTimerSeconds:10,
+      triviaTimerSeconds:15,
       activePlayer:null,
       attemptedPlayers:[],
       triviaIntroDeadlineMs:null,
@@ -280,7 +280,7 @@
     return Math.ceil(ms/1000);
   }
   function answerTimerSetting(){
-    return state.mode==='showdown' ? Number(state.familyTimerSeconds||30) : Number(state.triviaTimerSeconds||10);
+    return state.mode==='showdown' ? Number(state.familyTimerSeconds||30) : Number(state.triviaTimerSeconds||15);
   }
   function timerSettingHtml(){
     const v=answerTimerSetting();
@@ -303,13 +303,13 @@
   }
   function triviaSeconds(s=state){
     if(s.mode!=='trivia'||!s.activePlayer||s.resolved)return null;
-    const deadline=s.triviaTimerStage==='intro'?s.triviaIntroDeadlineMs:s.triviaAnswerDeadlineMs;
+    const deadline=s.triviaAnswerDeadlineMs;
     const ms=deadline!=null?Math.max(0,Number(deadline)-Date.now()):Math.max(0,Number(s.triviaTimerRemainingMs||0));
     return Math.ceil(ms/1000);
   }
   function freezeTriviaClock(){
     if(!state.activePlayer)return;
-    const deadline=state.triviaTimerStage==='intro'?state.triviaIntroDeadlineMs:state.triviaAnswerDeadlineMs;
+    const deadline=state.triviaAnswerDeadlineMs;
     if(deadline!=null){
       state.triviaTimerRemainingMs=Math.max(0,deadline-Date.now());
       state.triviaIntroDeadlineMs=null;
@@ -319,18 +319,17 @@
   function resumeTriviaClock(){
     if(!state.activePlayer||state.resolved||state.triviaTimerRemainingMs==null)return;
     const deadline=Date.now()+state.triviaTimerRemainingMs;
-    if(state.triviaTimerStage==='intro')state.triviaIntroDeadlineMs=deadline;
-    else state.triviaAnswerDeadlineMs=deadline;
+    state.triviaAnswerDeadlineMs=deadline;
     state.triviaTimerRemainingMs=null;
   }
   async function claimTriviaPlayer(id){
     if(state.mode!=='trivia'||state.resolved||state.revealed||state.activePlayer||state.attemptedPlayers.includes(id)||!state.players.some(p=>p.id===id))return;
     snapshotForUndo();
     state.activePlayer=id;
-    state.triviaTimerStage='intro';
-    state.triviaTurnDurationSeconds=Number(state.triviaTimerSeconds||10);
-    state.triviaIntroDeadlineMs=Date.now()+5000;
-    state.triviaAnswerDeadlineMs=null;
+    state.triviaTimerStage='answer';
+    state.triviaTurnDurationSeconds=Number(state.triviaTimerSeconds||15);
+    state.triviaIntroDeadlineMs=null;
+    state.triviaAnswerDeadlineMs=Date.now()+state.triviaTurnDurationSeconds*1000;
     state.triviaTimerRemainingMs=null;
     state.resolution=state.players.find(p=>p.id===id).name+' BUZZED';
     await sync();
@@ -377,12 +376,7 @@
       el.classList.toggle('timer-urgent',sec!=null && sec<=5);
     }
     if(VIEW==='host' && state.mode==='trivia' && state.phase==='question' && state.activePlayer && !state.resolved && state.tvOverride!=='pause'){
-      if(state.triviaTimerStage==='intro' && state.triviaIntroDeadlineMs!=null && triviaSeconds(state)===0){
-        state.triviaTimerStage='answer';
-        state.triviaIntroDeadlineMs=null;
-        state.triviaAnswerDeadlineMs=Date.now()+Number(state.triviaTurnDurationSeconds||10)*1000;
-        sync();
-      }else if(state.triviaTimerStage==='answer' && state.triviaAnswerDeadlineMs!=null && triviaSeconds(state)===0 && !triviaTimeoutBusy){
+      if(state.triviaTimerStage==='answer' && state.triviaAnswerDeadlineMs!=null && triviaSeconds(state)===0 && !triviaTimeoutBusy){
         triviaTimeoutBusy=true;
         wrongTrivia(true).finally(()=>{triviaTimeoutBusy=false;});
       }
@@ -446,7 +440,7 @@
     }
     if(state.mode==='trivia' && state.activePlayer && !state.resolved){
       // Give a restored answer turn usable time rather than re-expiring it.
-      const remainingMs=state.triviaTimerStage==='answer' ? (state.triviaAnswerDeadlineMs!=null ? Math.max(0,state.triviaAnswerDeadlineMs-Date.now()) : Number(state.triviaTimerRemainingMs||0)) : Number(state.triviaTimerSeconds||10)*1000;
+      const remainingMs=state.triviaTimerStage==='answer' ? (state.triviaAnswerDeadlineMs!=null ? Math.max(0,state.triviaAnswerDeadlineMs-Date.now()) : Number(state.triviaTimerRemainingMs||0)) : Number(state.triviaTimerSeconds||15)*1000;
       state.triviaTimerStage='answer';
       state.triviaIntroDeadlineMs=null;
       state.triviaAnswerDeadlineMs=Date.now()+Math.max(10000,remainingMs);
@@ -1488,14 +1482,13 @@
   function individualControlHtml(){
     const readyForNext=state.resolved && state.revealed;
     const answering=state.players.find(p=>p.id===state.activePlayer);
-    const stage=state.triviaTimerStage;
     return `<aside class="score-control">
       <div class="score-title">INDIVIDUAL SCORE</div>
       ${state.resolved?'<div class="small-muted" style="text-align:center">Question complete.</div>':answering?`
-        <div class="small-muted" style="text-align:center">${esc(answering.name)} ${stage==='intro'?'GET READY':'IS ANSWERING'}</div>
-        <div class="family-clock"><span>${stage==='intro'?'PLAYER INTRO':'ANSWER TIME'}</span><strong data-trivia-countdown>${triviaSeconds(state)}s</strong></div>
-        <button class="teal-btn" data-award-player="${esc(answering.id)}" ${stage!=='answer'?'disabled':''}>✓ SHOW ANSWER ON TV · +1</button>
-        <button class="wrong-btn" id="wrongGuess" ${stage!=='answer'?'disabled':''}>✕ WRONG · −1 / NEXT PLAYER</button>
+        <div class="small-muted" style="text-align:center">${esc(answering.name)} IS ANSWERING</div>
+        <div class="family-clock"><span>ANSWER TIME</span><strong data-trivia-countdown>${triviaSeconds(state)}s</strong></div>
+        <button class="teal-btn" data-award-player="${esc(answering.id)}">✓ SHOW ANSWER ON TV · +1</button>
+        <button class="wrong-btn" id="wrongGuess">✕ WRONG · −1 / NEXT PLAYER</button>
       `:`<div class="small-muted" style="text-align:center">Which player buzzed? Select below. Phone buzz order comes later.</div>
         ${state.players.map(p=>`<button class="secondary" style="width:100%;margin:3px 0" data-claim-player="${esc(p.id)}" ${state.attemptedPlayers.includes(p.id)?'disabled':''}>${esc(p.name)} ${state.attemptedPlayers.includes(p.id)?'· ALREADY ANSWERED':'BUZZED'}</button>`).join('')}
       `}
@@ -1504,7 +1497,7 @@
       <button class="secondary" id="passQ" ${state.resolved?'disabled':''}>PASS · NOBODY KNOWS</button>
       <div class="resolution ${state.resolved?'done':''}">${esc(state.resolution||'WAITING FOR FIRST BUZZ')}</div>
       <button class="primary next-button" id="nextQ" ${readyForNext?'':'disabled'}>NEXT QUESTION →</button>
-      <div class="gate">${readyForNext?'Question complete.':'10-second default per player · 5-second intro. Hints add 5 seconds. Wrong or timeout costs −1.'}</div>
+      <div class="gate">${readyForNext?'Question complete.':'15-second default per player. Hints add 5 seconds. Wrong or timeout costs −1.'}</div>
     </aside>`;
   }
 
@@ -2303,8 +2296,8 @@
     const q=s.currentQuestion;
     const pts=1;
     const turn=s.mode==='showdown'?`<div class="turn-banner">${s.activeTeam ? `${esc(s.teams[s.activeTeam]?.name||'FAMILY')} IS ANSWERING` : 'WAITING FOR A FAMILY TO BUZZ'}</div>${s.activeTeam&&!s.resolved?`<div class="family-clock tv-family-clock"><span>DISCUSS & ANSWER</span><strong data-family-countdown>${familySeconds(s)}s</strong></div>`:''}`:
-      (s.activePlayer&&!s.resolved?`<div class="turn-banner">${esc(s.players.find(p=>p.id===s.activePlayer)?.name||'PLAYER')} ${s.triviaTimerStage==='intro'?'GET READY':'IS ANSWERING'}</div><div class="family-clock tv-family-clock"><span>${s.triviaTimerStage==='intro'?'GET READY':'ANSWER TIME'}</span><strong data-trivia-countdown>${triviaSeconds(s)}s</strong></div>`:'');
-    return `<div class="tv-pad">${headerTV()}<main class="tv-main-grid"><section class="tv-card"><div class="tv-qtop"><div class="tv-qcount">QUESTION ${s.questionIndex+1} OF ${s.questionOrder.length}</div><div class="tv-qcat">${esc(q?.category||'')}</div><div class="tv-points">${pts} POINT${pts===1?'':'S'}</div></div><div class="tv-qbody">${turn}<div class="tv-question">${esc(q?.question||'')}</div>
+      (s.activePlayer&&!s.resolved?`<div class="turn-banner">${esc(s.players.find(p=>p.id===s.activePlayer)?.name||'PLAYER')} IS ANSWERING</div><div class="family-clock tv-family-clock"><span>ANSWER TIME</span><strong data-trivia-countdown>${triviaSeconds(s)}s</strong></div>`:'');
+    return `<div class="tv-pad tv-question-layout">${headerTV()}<main class="tv-main-grid"><section class="tv-card"><div class="tv-qtop"><div class="tv-qcat">${esc(q?.category||'')}</div><div class="tv-points">${pts} POINT${pts===1?'':'S'}</div></div><div class="tv-qbody">${turn}<div class="tv-question">${esc(q?.question||'')}</div>
       ${s.hintsUsed.includes(1)?`<div class="tv-hint"><div class="label">HINT 1</div><div class="copy">${esc(q.hint1)}</div></div>`:''}
       ${s.hintsUsed.includes(2)?`<div class="tv-hint"><div class="label">HINT 2</div><div class="copy">${esc(q.hint2||'')}</div></div>`:''}
       ${s.revealed?`<div class="tv-answer"><div class="label">THE ANSWER IS</div><div class="copy">${esc(q.answer)}</div></div>`:''}

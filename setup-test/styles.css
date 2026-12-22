@@ -1129,3 +1129,15 @@ button:disabled{opacity:.35;cursor:not-allowed}
 
 /* TV progress bar intentionally removed in v8. */
 .tv-progress{display:none!important}
+
+/* V9: Give the question and scoreboard the TV real estate. */
+.tv-question-layout.tv-pad{grid-template-rows:76px minmax(0,1fr);row-gap:10px;}
+.tv-question-layout .tv-game-header{min-height:0;height:76px;overflow:visible;display:flex;align-items:center;justify-content:flex-end;}
+.tv-question-layout .tv-game-header .tv-home-nav,.tv-question-layout .tv-game-header .tv-header-spacer{display:none;}
+.tv-question-layout .tv-game-header .tv-header-center{height:76px;min-height:0;width:160px;overflow:visible;display:flex;align-items:center;justify-content:flex-end;}
+.tv-question-layout .tv-game-header .stripes{display:none;}
+.tv-question-layout .tv-game-header .logo-wrap{height:74px;padding:0;background:transparent;overflow:visible;}
+.tv-question-layout .tv-game-header .logo{width:130px;max-height:72px;object-fit:contain;}
+.tv-question-layout .tv-qtop{grid-template-columns:minmax(0,1fr) auto;}
+.tv-question-layout .tv-qcat{text-align:left;}
+@media(max-height:800px){.tv-question-layout.tv-pad{grid-template-rows:58px minmax(0,1fr);row-gap:7px}.tv-question-layout .tv-game-header,.tv-question-layout .tv-game-header .tv-header-center{height:58px}.tv-question-layout .tv-game-header .logo-wrap{height:56px}.tv-question-layout .tv-game-header .logo{width:104px;max-height:55px}}
