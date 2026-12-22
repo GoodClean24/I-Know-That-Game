@@ -1394,7 +1394,7 @@ body.ikt-phone-buzzer-visible #phoneBuzzButton{min-height:135px}}
 
 /* V20: increase line spacing for multi-line questions without crowding the TV. */
 .tv-question-layout .tv-question{
-  line-height:1.30;
+  line-height:1.60;
   text-wrap:balance;
 }
 /* Center the point-value badge above the question rather than at its right edge. */
@@ -1410,5 +1410,5 @@ body.ikt-phone-buzzer-visible #phoneBuzzButton{min-height:135px}}
   max-width:96%;
 }
 @media(max-height:650px){
-  .tv-question-layout .tv-question{line-height:1.25;}
+  .tv-question-layout .tv-question{line-height:1.35;}
 }
