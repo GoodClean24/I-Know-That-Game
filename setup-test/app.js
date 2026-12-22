@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const BUILD = '3.1.1-staging-buzzer-v16';
+  const BUILD = '3.1.1-staging-latejoin-v17';
   const Q = window.IKT_QUESTIONS;
   const FIREBASE_CONFIG = window.IKT_FIREBASE_CONFIG || {};
   const params = new URLSearchParams(location.search);
@@ -196,6 +196,8 @@
       mode:'',
       phase:'home',
       gameStartAtMs:null,
+      joinPausedAtMs:null,
+      lateJoinEligibleFrom:{},
       answerStartsAtMs:null,
       buzzOrder:[],
       buzzerWinnerId:null,
@@ -237,6 +239,8 @@
 
   let state = initialState();
   let familyRoster = [];
+  let joinKnownPlayingIds = new Set();
+  let joinBusy = false;
   let familyEditDraft = null; // Local only until SAVE; live TV/game phase does not change.
   let rosterUnsubscribe = null;
   let rosterError = '';
@@ -399,7 +403,7 @@
       el.textContent=sec==null?'--':`${sec}s`;
       el.classList.toggle('timer-urgent',sec!=null && sec<=5);
     }
-    if(VIEW==='host' && state.mode==='trivia' && state.phase==='question' && state.activePlayer && !state.resolved && state.tvOverride!=='pause'){
+    if(VIEW==='host' && state.mode==='trivia' && state.phase==='question' && state.activePlayer && !state.resolved && !['pause','join'].includes(state.tvOverride)){
       if(state.triviaTimerStage==='answer' && state.triviaAnswerDeadlineMs!=null && triviaSeconds(state)===0 && !triviaTimeoutBusy){
         triviaTimeoutBusy=true;
         wrongTrivia(true).finally(()=>{triviaTimeoutBusy=false;});
@@ -416,7 +420,7 @@
     }
     if(VIEW==='host' && state.mode==='showdown' && state.phase==='question' &&
        state.activeTeam && !state.resolved && !familyEditDraft &&
-       state.tvOverride!=='pause' && state.familyTimerDeadlineMs!=null &&
+       !['pause','join'].includes(state.tvOverride) && state.familyTimerDeadlineMs!=null &&
        familySeconds(state)===0 && !familyTimeoutBusy){
       familyTimeoutBusy=true;
       wrongFamily(true).finally(()=>{familyTimeoutBusy=false;});
@@ -495,6 +499,9 @@
         .filter(p=>p.name && (p.team==='nextgen'||p.team==='oldschool'))
         .sort((a,b)=>a.name.localeCompare(b.name));
       applyRosterToSetup();
+      if(VIEW==='host' && state.tvOverride==='join'){
+        void syncLateJoinTrivia();
+      }
     });
   }
   function setMode(mode){
@@ -588,7 +595,7 @@
     if(state.phase!=='countdown')return;
     const expected=state.gameStartAtMs;
     openingTimer=setTimeout(async()=>{
-      if(state.phase!=='countdown'||state.gameStartAtMs!==expected)return;
+      if(state.phase!=='countdown'||state.gameStartAtMs!==expected||state.tvOverride==='join')return;
       state.phase='question';
       state.gameStartAtMs=null;
       await sync();
@@ -597,7 +604,7 @@
     },Math.max(0,Number(expected||0)-Date.now()));
   }
   function autoStartPhoneRound(){
-    if(state.phase!=='question'||state.resolved||state.activePlayer||state.activeTeam)return;
+    if(state.phase!=='question'||state.resolved||state.activePlayer||state.activeTeam||state.tvOverride==='join')return;
     // On a new question, launch the A5 reading period automatically.
     window.IKT_HOST_BUZZER?.startRound();
   }
@@ -754,9 +761,9 @@
   function advanceQueuedBuzz(){
     if(state.resolved||state.activePlayer||state.activeTeam)return;
     const next=(state.buzzOrder||[]).find(p=>{
-      if(state.mode==='trivia')return state.players.some(v=>v.id===p.playerId)&&!state.attemptedPlayers.includes(p.playerId);
+      if(state.mode==='trivia')return state.players.some(v=>v.id===p.playerId)&&!state.attemptedPlayers.includes(p.playerId)&&Number(state.lateJoinEligibleFrom?.[p.playerId]??0)<=state.questionIndex;
       const family=state.teamAssignments[p.playerId];
-      return !!family&&!!state.teams[family]?.members.length&&!state.attemptedTeams.includes(family);
+      return !!family&&!!state.teams[family]?.members.length&&!state.attemptedTeams.includes(family)&&Number(state.lateJoinEligibleFrom?.[p.playerId]??0)<=state.questionIndex;
     });
     if(!next)return; // Host manual backup remains if no queued eligible buzzes.
     state.buzzerWinnerId=next.playerId;
@@ -1172,6 +1179,7 @@
     return `<header class="host-header">
       <div class="left-actions">
         <button class="secondary" id="homeBtn">⌂ HOME</button>
+        ${['question','countdown'].includes(state.phase)&&state.tvOverride!=='join'?`<button class="secondary" id="openLateJoinBtn">▣ SHOW JOIN QR CODE</button>`:''}
         ${state.phase!=='home'&&state.mode?`<button class="secondary" id="tvPreviewBtn">TV PREVIEW</button>`:''}
       </div>
       <div class="brand">
@@ -1193,6 +1201,7 @@
   }
 
   function hostPhaseHtml(){
+    if(state.tvOverride==='join') return lateJoinHostHtml();
     if(familyEditDraft) return editFamiliesHtml();
     if(hostBootPending) return `<div class="setup-wrap"><div class="modal"><h2>CHECKING FOR SAVED GAME…</h2><p>Please keep this page open.</p></div></div>`;
     if(startupDecision) return resumeChoiceHtml();
@@ -1492,6 +1501,90 @@
     familyEditDraft=null;
     if(state.tvOverride!=='pause')resumeFamilyClock();
     await sync();
+  }
+
+  // Late arrivals join the existing saved game; never prepareGame(), reset scores,
+  // change the question, or clear prior buzz history here.
+  function lateJoinUrl(){return location.origin+location.pathname.replace(/[^/]*$/,'')+'player.html';}
+  function lateJoinCandidates(){
+    const enrolled=new Set(state.players.map(p=>p.id));
+    return familyRoster.filter(p=>p.playing && !joinKnownPlayingIds.has(p.id) &&
+      (state.mode==='showdown' ? !state.teamAssignments[p.id] : !enrolled.has(p.id)));
+  }
+  function lateJoinHostHtml(){
+    const candidates=lateJoinCandidates();
+    const teamOptions=Object.entries(state.teams||{}).map(([id,t])=>`<option value="${esc(id)}">${esc(t.name)}</option>`).join('');
+    return `<div class="setup-wrap"><section class="setup-card late-join-host">
+      <div class="setup-head"><div><h1>ADD PLAYERS · GAME PAUSED</h1><p>Current question, scores, and buzz order are saved. New players can answer starting with the next question.</p></div><div class="setup-count">${esc(state.mode==='showdown'?'FAMILY SHOWDOWN':'TRIVIA GAME')}</div></div>
+      <div class="setup-body late-join-grid">
+        <div class="late-join-qr"><img src="assets/scan-to-join-staging.png" alt="Scan to join this game"><strong>SCAN TO JOIN</strong><small>${esc(lateJoinUrl())}</small></div>
+        <div class="late-join-list"><h2>NEW ARRIVALS</h2>
+          ${Object.entries(state.lateJoinEligibleFrom||{}).filter(([id,n])=>Number(n)===state.questionIndex+1).map(([id])=>{
+            const p=familyRoster.find(v=>v.id===id);
+            const team=state.mode==='showdown'?state.teams[state.teamAssignments[id]]?.name:null;
+            return `<div class="late-join-person"><strong>✓ ${esc(p?.name||state.players.find(v=>v.id===id)?.name||'Player')}</strong><span>${esc(team||'JOINED · 0 POINTS')} · PLAYS NEXT QUESTION</span></div>`;
+          }).join('')}
+          ${candidates.length?candidates.map(p=>`<div class="late-join-person"><strong>${esc(p.name)}</strong>${state.mode==='showdown'?`<select data-join-team="${esc(p.id)}" aria-label="Choose family for ${esc(p.name)}"><option value="">Choose family…</option>${teamOptions}</select><button class="teal-btn" data-join-assign="${esc(p.id)}">ASSIGN TO FAMILY</button>`:'<span>JOINING TRIVIA · 0 POINTS</span>'}</div>`).join(''):'<p class="small-muted">Waiting for someone to register on their phone…</p>'}
+          <p class="small-muted">${state.mode==='showdown'?'Assign each late arrival to a family before resuming.':'Newly registered players are added automatically with 0 points.'}</p>
+          <button class="primary" id="resumeLateJoin">▶ RESUME SAME GAME</button>
+        </div>
+      </div></section></div>`;
+  }
+  async function syncLateJoinTrivia(){
+    if(state.tvOverride!=='join'||state.mode!=='trivia'||joinBusy)return;
+    joinBusy=true;
+    try{
+      const newcomers=lateJoinCandidates();
+      let changed=false;
+      for(const p of newcomers){
+        // Never reset or replace an existing player / score.
+        if(state.players.some(v=>v.id===p.id))continue;
+        if(state.players.length>=15)break;
+        state.players.push({id:p.id,name:p.name,score:0});
+        (state.lateJoinEligibleFrom ||= {})[p.id]=state.questionIndex+1;
+        joinKnownPlayingIds.add(p.id);
+        changed=true;
+      }
+      if(changed)await sync();else renderHost();
+    }finally{joinBusy=false;}
+  }
+  async function openLateJoin(){
+    if(state.tvOverride==='join'||!['question','countdown'].includes(state.phase))return;
+    // During the first opening countdown, adding people is safe; shifting the
+    // start deadline keeps the one-time countdown intact when play resumes.
+    joinKnownPlayingIds=new Set(familyRoster.filter(p=>p.playing).map(p=>p.id));
+    state.joinPausedAtMs=Date.now();
+    state.tvOverride='join';
+    // A queued unanswered round is cancelled; the same question gets a new
+    // reading window after resuming. Never assign an accidental answer.
+    if(!state.activePlayer&&!state.activeTeam)window.IKT_HOST_BUZZER?.cancelRound({silent:true});
+    await sync();
+  }
+  async function assignLateJoinFamily(id,teamId){
+    if(state.tvOverride!=='join'||state.mode!=='showdown'||!state.teams[teamId])return;
+    const p=familyRoster.find(x=>x.id===id&&x.playing);
+    if(!p||state.teamAssignments[id])return;
+    snapshotForUndo();
+    state.teamAssignments[id]=teamId;
+    if(!state.teams[teamId].members.includes(p.name))state.teams[teamId].members.push(p.name);
+    (state.lateJoinEligibleFrom ||= {})[id]=state.questionIndex+1;
+    joinKnownPlayingIds.add(id);
+    await sync();
+  }
+  async function resumeLateJoin(){
+    if(state.tvOverride!=='join')return;
+    const unassigned=lateJoinCandidates();
+    if(state.mode==='showdown' && unassigned.length){
+      if(!confirm(`${unassigned.length} registered player(s) are not assigned to a family yet. Resume anyway?`))return;
+    }
+    const delay=Math.max(0,Date.now()-Number(state.joinPausedAtMs||Date.now()));
+    for(const key of ['gameStartAtMs','answerStartsAtMs','triviaAnswerDeadlineMs','triviaIntroDeadlineMs','familyTimerDeadlineMs']){
+      if(state[key]!=null)state[key]=Number(state[key])+delay;
+    }
+    state.tvOverride='';state.joinPausedAtMs=null;
+    await sync();
+    if(state.phase==='countdown')scheduleOpeningQuestion();
+    else if(state.phase==='question'&&!state.resolved&&!state.activePlayer&&!state.activeTeam)autoStartPhoneRound();
   }
 
   function showdownPlayersHtml(){ return playersHtml(); }
@@ -2147,6 +2240,9 @@
   }
 
   function bindHost(){
+    document.getElementById('openLateJoinBtn')?.addEventListener('click',openLateJoin);
+    document.getElementById('resumeLateJoin')?.addEventListener('click',resumeLateJoin);
+    document.querySelectorAll('[data-join-assign]').forEach(b=>b.addEventListener('click',()=>{const id=b.dataset.joinAssign;const sel=document.querySelector(`[data-join-team="${CSS.escape(id)}"]`);if(!sel?.value){alert('Choose a family first.');return;}void assignLateJoinFamily(id,sel.value);}));
     document.getElementById('editFamiliesBtn')?.addEventListener('click',beginFamilyEdit);
     document.getElementById('cancelFamilyEdit')?.addEventListener('click',()=>{familyEditDraft=null;if(state.tvOverride!=='pause')resumeFamilyClock();sync();});
     document.getElementById('saveFamilyEdit')?.addEventListener('click',saveFamilyEdit);
@@ -2363,7 +2459,8 @@
     if(!s || !s.phase) return '';
 
     let content='';
-    if(s.tvOverride==='pause') content=pauseTVHtml();
+    if(s.tvOverride==='join') content=joinTVHtml(s);
+    else if(s.tvOverride==='pause') content=pauseTVHtml();
     else if(s.tvOverride==='scoreboard') content=fullScoreTVHtml(s);
     else if(s.phase==='connect') content=connectedTVHtml(s);
     else if(s.phase==='instructions') content=instructionsTVHtml(s);
@@ -2467,6 +2564,9 @@
     return `<div class="scoreboard-full">${headerTV()}<div><div class="scoreboard-title">CURRENT STANDINGS</div><div class="standings">${p.map((x,i)=>`<div class="standing-row"><span class="standing-rank">${i+1}</span><span>${esc(x.name)}</span><span class="standing-score">${x.score}</span></div>`).join('')}</div></div></div>`;
   }
 
+  function joinTVHtml(s){
+    return `<div class="tv-late-join"><img class="tv-late-join-logo" src="assets/compact_logo.png" alt="I KNOW THAT!"><h1>NEW PLAYER JOINING!</h1><img class="tv-late-join-qr" src="assets/scan-to-join-staging.png" alt="Scan to join the game"><h2>SCAN TO JOIN</h2><p>Game paused · Scores and progress are saved</p></div>`;
+  }
   function pauseTVHtml(){
     return `<div class="tv-takeover"><div class="stripes"><span class="s1"></span><span class="s2"></span><span class="s3"></span></div><div class="takeover-card"><img src="assets/compact_logo.png" class="logo"><div class="takeover-title">GAME PAUSED</div><div class="takeover-sub">DON'T GO ANYWHERE.</div></div></div>`;
   }
@@ -2829,7 +2929,7 @@
       getRoster:()=>familyRoster,
       paint:()=>{if(VIEW==='host')renderHost();},
       onWinner:async (playerId,result)=>{
-        if(state.phase!=='question'||state.resolved)return;
+        if(state.phase!=='question'||state.resolved||state.tvOverride==='join')return;
         const raw=(result.order||[]).map(v=>({playerId:v.playerId,playerName:v.playerName||''}));
         state.buzzOrder=[...raw.filter(v=>v.playerId===playerId),...raw.filter(v=>v.playerId!==playerId)];
         state.buzzerWinnerId=playerId;

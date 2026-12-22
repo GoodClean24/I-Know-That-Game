@@ -1275,20 +1275,22 @@ body.ikt-phone-buzzer-visible #phoneBuzzButton{min-height:135px}}
 .host-starting-note{background:#0b3f49;border:1px solid #6bd3bd;color:#d5fff3;text-align:center;font-size:13px;font-weight:900;padding:8px;border-radius:10px;margin:4px 0 8px}
 .host-prestart button:not(#homeBtn){pointer-events:none;opacity:.52}
 
-/* Keep opening countdown fully visible */
-.tv-opening {
-  min-height: 0;
-  height: 100%;
-  gap: 14px;
-  padding: 12px;
-}
-
-.tv-opening img {
-  width: min(25vw, 220px);
-  max-height: 20%;
-}
-
-.tv-opening strong {
-  font-size: clamp(70px, 10vh, 140px);
-}
-
+/* v17: mid-game late-arrival QR, preserving the active session. */
+.late-join-host{max-width:1100px;width:min(96vw,1100px)}
+.late-join-grid{display:grid;grid-template-columns:minmax(240px,42%) minmax(280px,1fr);gap:24px;align-items:start}
+.late-join-qr{display:flex;flex-direction:column;align-items:center;gap:8px;min-width:0}
+.late-join-qr img{width:min(100%,310px);aspect-ratio:1;object-fit:contain;border:8px solid white;border-radius:12px;background:white}
+.late-join-qr strong{font-size:25px;color:#f3daa5}
+.late-join-qr small{max-width:100%;overflow-wrap:anywhere;color:#a4bbc3}
+.late-join-list{display:flex;flex-direction:column;gap:13px}
+.late-join-list h2{color:#f3daa5}
+.late-join-person{border:1px solid #46606a;border-radius:9px;padding:12px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.late-join-person select{min-width:150px;flex:1}
+.late-join-list #resumeLateJoin{margin-top:12px}
+.tv-late-join{height:100%;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1vh;text-align:center;padding:2vh;color:#f6e3b8}
+.tv-late-join-logo{max-width:140px;max-height:13vh;object-fit:contain}
+.tv-late-join h1{font-size:clamp(25px,4vw,60px);margin:0}
+.tv-late-join h2{font-size:clamp(25px,3vw,46px);margin:0}
+.tv-late-join p{font-size:clamp(13px,1.7vw,22px);margin:0}
+.tv-late-join-qr{height:min(49vh,360px);max-width:60vw;aspect-ratio:1;object-fit:contain;background:white;padding:8px;border-radius:12px}
+@media(max-width:700px){.late-join-grid{grid-template-columns:1fr}.tv-late-join-qr{height:39vh}}

@@ -60,8 +60,8 @@
     const s=h.getState?.();if(!s||s.phase!=='question'||s.resolved)return [];
     return Object.entries(h.players).filter(([id,p])=>{
       if(!p.online||!p.playing||!p.ready||p.paused||!Number.isFinite(p.calibratedAt)||Date.now()-p.calibratedAt>180000)return false;
-      if(s.mode==='trivia')return s.players.some(v=>v.id===id)&&!s.attemptedPlayers.includes(id);
-      const team=s.teamAssignments[id];return !!team&&!!s.teams[team]?.members?.length&&!s.attemptedTeams.includes(team);
+      if(s.mode==='trivia')return s.players.some(v=>v.id===id)&&!s.attemptedPlayers.includes(id)&&Number(s.lateJoinEligibleFrom?.[id]??0)<=s.questionIndex;
+      const team=s.teamAssignments[id];return !!team&&!!s.teams[team]?.members?.length&&!s.attemptedTeams.includes(team)&&Number(s.lateJoinEligibleFrom?.[id]??0)<=s.questionIndex;
     }).map(([id])=>id);
   };
   function hostHtml(){
@@ -104,7 +104,7 @@
     </div>`;
   }
   async function startRound(){
-    if(h.busy||h.round)return;
+    if(h.busy||h.round||h.getState?.()?.tvOverride==='join')return;
     const ids=eligible();if(!ids.length){h.error='Waiting for connected and calibrated phones. Manual selection remains available.';h.paint();return;}
     h.error='';h.status='OPENING BUZZERS…';h.order=[];h.busy=true;h.paint();const seq=++h.seq;
     try{
