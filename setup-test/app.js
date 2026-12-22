@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const BUILD = '3.1.1-staging-families-v7';
+  const BUILD = '3.1.1-staging-timers-v8';
   const Q = window.IKT_QUESTIONS;
   const FIREBASE_CONFIG = window.IKT_FIREBASE_CONFIG || {};
   const params = new URLSearchParams(location.search);
@@ -202,6 +202,15 @@
       attemptedTeams:[],
       familyTimerDeadlineMs:null,
       familyTimerRemainingMs:null,
+      familyTimerSeconds:30,
+      triviaTimerSeconds:10,
+      activePlayer:null,
+      attemptedPlayers:[],
+      triviaIntroDeadlineMs:null,
+      triviaAnswerDeadlineMs:null,
+      triviaTimerRemainingMs:null,
+      triviaTimerStage:'',
+      triviaTurnDurationSeconds:null,
       questionIndex:0,
       questionOrder:[],
       currentQuestion:null,
@@ -232,6 +241,7 @@
   let connectWatcher = null;
   let rapidTimerHandle = null;
   let familyTimeoutBusy = false;
+  let triviaTimeoutBusy = false;
   let lastSyncStatus = cloud.enabled ? 'READY' : 'FIREBASE OFF';
   let lastSyncError = '';
   let startupDecision = false;
@@ -269,6 +279,79 @@
       : Math.max(0,Number(s.familyTimerRemainingMs||0));
     return Math.ceil(ms/1000);
   }
+  function answerTimerSetting(){
+    return state.mode==='showdown' ? Number(state.familyTimerSeconds||30) : Number(state.triviaTimerSeconds||10);
+  }
+  function timerSettingHtml(){
+    const v=answerTimerSetting();
+    return `<div class="host-timer-setting"><label for="hostTimerSeconds"><strong>ANSWER TIMER</strong></label><button class="secondary" data-timer-step="-5" ${v<=5?'disabled':''}>− 5s</button><span class="timer-setting-value">${v}s</span><button class="secondary" data-timer-step="5" ${v>=120?'disabled':''}>+ 5s</button><span class="small-muted">Applies to the next turn</span></div>`;
+  }
+  async function setTimerSeconds(n){
+    if(!Number.isInteger(n) || n<5 || n>120 || n%5!==0)return;
+    const k=state.mode==='showdown'?'familyTimerSeconds':'triviaTimerSeconds';
+    if(Number(state[k]||0)===n)return;
+    state[k]=n;
+    await sync();
+  }
+  function stopTriviaClock(){
+    state.activePlayer=null;
+    state.triviaIntroDeadlineMs=null;
+    state.triviaAnswerDeadlineMs=null;
+    state.triviaTimerRemainingMs=null;
+    state.triviaTimerStage='';
+    state.triviaTurnDurationSeconds=null;
+  }
+  function triviaSeconds(s=state){
+    if(s.mode!=='trivia'||!s.activePlayer||s.resolved)return null;
+    const deadline=s.triviaTimerStage==='intro'?s.triviaIntroDeadlineMs:s.triviaAnswerDeadlineMs;
+    const ms=deadline!=null?Math.max(0,Number(deadline)-Date.now()):Math.max(0,Number(s.triviaTimerRemainingMs||0));
+    return Math.ceil(ms/1000);
+  }
+  function freezeTriviaClock(){
+    if(!state.activePlayer)return;
+    const deadline=state.triviaTimerStage==='intro'?state.triviaIntroDeadlineMs:state.triviaAnswerDeadlineMs;
+    if(deadline!=null){
+      state.triviaTimerRemainingMs=Math.max(0,deadline-Date.now());
+      state.triviaIntroDeadlineMs=null;
+      state.triviaAnswerDeadlineMs=null;
+    }
+  }
+  function resumeTriviaClock(){
+    if(!state.activePlayer||state.resolved||state.triviaTimerRemainingMs==null)return;
+    const deadline=Date.now()+state.triviaTimerRemainingMs;
+    if(state.triviaTimerStage==='intro')state.triviaIntroDeadlineMs=deadline;
+    else state.triviaAnswerDeadlineMs=deadline;
+    state.triviaTimerRemainingMs=null;
+  }
+  async function claimTriviaPlayer(id){
+    if(state.mode!=='trivia'||state.resolved||state.revealed||state.activePlayer||state.attemptedPlayers.includes(id)||!state.players.some(p=>p.id===id))return;
+    snapshotForUndo();
+    state.activePlayer=id;
+    state.triviaTimerStage='intro';
+    state.triviaTurnDurationSeconds=Number(state.triviaTimerSeconds||10);
+    state.triviaIntroDeadlineMs=Date.now()+5000;
+    state.triviaAnswerDeadlineMs=null;
+    state.triviaTimerRemainingMs=null;
+    state.resolution=state.players.find(p=>p.id===id).name+' BUZZED';
+    await sync();
+  }
+  async function wrongTrivia(timedOut=false){
+    const id=state.activePlayer;
+    if(state.mode!=='trivia'||!id||state.resolved||state.attemptedPlayers.includes(id))return;
+    const p=state.players.find(x=>x.id===id);
+    if(!p)return;
+    snapshotForUndo();
+    p.score-=1;
+    state.attemptedPlayers.push(id);
+    stopTriviaClock();
+    state.resolution=`${p.name.toUpperCase()} −1 · ${timedOut?'TIME UP':'WRONG'}`;
+    addResultOverlay('✕',`${p.name.toUpperCase()} −1 · ${timedOut?'TIME UP':'WRONG'}`,'wrong');
+    if(state.players.every(x=>state.attemptedPlayers.includes(x.id))){
+      state.resolved=true;
+      state.revealed=true;
+    }
+    await sync();
+  }
   function stopFamilyClock(){
     state.familyTimerDeadlineMs=null;
     state.familyTimerRemainingMs=null;
@@ -286,6 +369,24 @@
     }
   }
   function refreshFamilyClockDisplays(){
+    for(const el of document.querySelectorAll('[data-trivia-countdown]')){
+      const current=VIEW==='tv'?tvState:state;
+      if(!current)continue;
+      const sec=triviaSeconds(current);
+      el.textContent=sec==null?'--':`${sec}s`;
+      el.classList.toggle('timer-urgent',sec!=null && sec<=5);
+    }
+    if(VIEW==='host' && state.mode==='trivia' && state.phase==='question' && state.activePlayer && !state.resolved && state.tvOverride!=='pause'){
+      if(state.triviaTimerStage==='intro' && state.triviaIntroDeadlineMs!=null && triviaSeconds(state)===0){
+        state.triviaTimerStage='answer';
+        state.triviaIntroDeadlineMs=null;
+        state.triviaAnswerDeadlineMs=Date.now()+Number(state.triviaTurnDurationSeconds||10)*1000;
+        sync();
+      }else if(state.triviaTimerStage==='answer' && state.triviaAnswerDeadlineMs!=null && triviaSeconds(state)===0 && !triviaTimeoutBusy){
+        triviaTimeoutBusy=true;
+        wrongTrivia(true).finally(()=>{triviaTimeoutBusy=false;});
+      }
+    }
     for(const el of document.querySelectorAll('[data-family-countdown]')){
       // The Host uses its local state, while the independent TV uses its
       // received Firestore snapshot. Preview always uses local state.
@@ -340,8 +441,16 @@
     if(state.mode==='showdown' && state.activeTeam && !state.resolved){
       // Restoring an expired attempt must not instantly time it out again.
       const remaining=familySeconds(state);
-      state.familyTimerDeadlineMs=Date.now()+Math.max(10000,(remaining??30)*1000);
+      state.familyTimerDeadlineMs=Date.now()+Math.max(10000,(remaining??Number(state.familyTimerSeconds||30))*1000);
       state.familyTimerRemainingMs=null;
+    }
+    if(state.mode==='trivia' && state.activePlayer && !state.resolved){
+      // Give a restored answer turn usable time rather than re-expiring it.
+      const remainingMs=state.triviaTimerStage==='answer' ? (state.triviaAnswerDeadlineMs!=null ? Math.max(0,state.triviaAnswerDeadlineMs-Date.now()) : Number(state.triviaTimerRemainingMs||0)) : Number(state.triviaTimerSeconds||10)*1000;
+      state.triviaTimerStage='answer';
+      state.triviaIntroDeadlineMs=null;
+      state.triviaAnswerDeadlineMs=Date.now()+Math.max(10000,remainingMs);
+      state.triviaTimerRemainingMs=null;
     }
     await sync();
   }
@@ -411,6 +520,7 @@
     state.resultOverlay=null;
     state.stealTeam=null;
     stopFamilyClock();
+    stopTriviaClock();state.attemptedPlayers=[];
     if(state.mode==='showdown'){state.activeTeam=null;state.attemptedTeams=[];}
   }
 
@@ -442,6 +552,10 @@
     if(state.hintsUsed.includes(n)) return;
     snapshotForUndo();
     state.hintsUsed.push(n);
+    if(state.mode==='trivia' && state.activePlayer && !state.resolved && state.triviaTimerStage==='answer'){
+      if(state.triviaAnswerDeadlineMs!=null)state.triviaAnswerDeadlineMs+=5000;
+      else if(state.triviaTimerRemainingMs!=null)state.triviaTimerRemainingMs+=5000;
+    }
     if(state.mode==='showdown' && state.activeTeam && !state.resolved){
       if(state.familyTimerDeadlineMs!=null)state.familyTimerDeadlineMs+=5000;
       else if(state.familyTimerRemainingMs!=null)state.familyTimerRemainingMs+=5000;
@@ -452,7 +566,7 @@
     if(state.revealed) return;
     // In Family Showdown, do not allow the TV answer to appear until the
     // answering/steal sequence is fully resolved.
-    if(state.mode==='showdown' && !state.resolved) return;
+    if((state.mode==='showdown' || state.mode==='trivia') && !state.resolved) return;
     snapshotForUndo();
     state.revealed=true;
     await sync();
@@ -506,6 +620,10 @@
 
   async function wrongGuess(){
     if(state.mode==='showdown' || state.resolved || state.revealed) return;
+    if(state.mode==='trivia'){
+      if(state.activePlayer && state.triviaTimerStage==='answer')await wrongTrivia(false);
+      return;
+    }
     addResultOverlay('✕','WRONG — SOMEONE ELSE CAN ANSWER','wrong');
     await sync();
   }
@@ -514,8 +632,8 @@
     if(state.resolved) return;
     snapshotForUndo();
     const p=state.players.find(x=>x.id===playerId);
-    if(!p) return;
-
+    if(!p || (state.mode==='trivia' && (playerId!==state.activePlayer || state.triviaTimerStage!=='answer' || triviaSeconds(state)===0)))return;
+    stopTriviaClock();
     p.score += 1;
     state.resolved=true;
     state.revealed=true;
@@ -533,6 +651,7 @@
     snapshotForUndo();
 
     stopFamilyClock();
+    stopTriviaClock();
     state.resolved=true;
     state.revealed=true;
     state.resolution='NO POINTS';
@@ -544,7 +663,7 @@
     if(state.mode!=='showdown'||state.resolved||state.activeTeam||!state.teams[team]||state.attemptedTeams.includes(team)||!state.teams[team].members.length)return;
     snapshotForUndo();
     state.activeTeam=team;
-    state.familyTimerDeadlineMs=Date.now()+30000;
+    state.familyTimerDeadlineMs=Date.now()+Number(state.familyTimerSeconds||30)*1000;
     state.familyTimerRemainingMs=null;
     state.resultOverlay=null;state.resolution=state.teams[team].name+' ANSWERING';await sync();
   }
@@ -597,6 +716,7 @@
     state.stealTeam=null;
     state.resultOverlay=null;
     stopFamilyClock();
+    stopTriviaClock();state.attemptedPlayers=[];
     if(state.mode==='showdown'){state.activeTeam=null;state.attemptedTeams=[];}
     await sync();
   }
@@ -605,6 +725,10 @@
     // not belong in the Undo history.
     const wasPaused=state.tvOverride==='pause';
     state.tvOverride = state.tvOverride===type ? '' : type;
+    if(state.mode==='trivia' && state.activePlayer){
+      if(state.tvOverride==='pause')freezeTriviaClock();
+      else if(wasPaused)resumeTriviaClock();
+    }
     if(state.mode==='showdown' && state.activeTeam){
       if(state.tvOverride==='pause')freezeFamilyClock();
       else if(wasPaused && !familyEditDraft)resumeFamilyClock();
@@ -616,7 +740,9 @@
   }
   async function clearOverride(){
     if(!state.tvOverride) return;
+    const wasPaused=state.tvOverride==='pause';
     state.tvOverride='';
+    if(wasPaused){resumeTriviaClock();resumeFamilyClock();}
     await sync();
   }
 
@@ -1137,6 +1263,7 @@
         <div class="display-url" style="font-size:15px;margin-bottom:16px">${esc(location.origin+location.pathname.replace(/[^/]*$/,'')+'player.html')}</div>
         ${excluded.length?`<div class="demo-note" style="margin-bottom:10px">15 MAX — ${excluded.length} NOT INCLUDED: ${excluded.map(p=>esc(p.name)).join(', ')}</div>`:''}
         <div class="player-grid">${names||'<div class="small-muted">Waiting for players to join…</div>'}</div>
+        ${timerSettingHtml()}
         ${rosterError?`<div class="demo-note">ROSTER ERROR: ${esc(rosterError)}</div>`:''}
       </div>
       <div class="setup-footer"><span class="small-muted">Only marked PLAYING names count. TV connects automatically.</span><button class="primary" id="startFromSetup" ${enough?'':'disabled'}>START GAME →</button></div>
@@ -1158,6 +1285,7 @@
     return `<div class="setup-wrap"><section class="setup-card">
       <div class="setup-head"><div><h1>FAMILY SHOWDOWN SETUP</h1><p>Create your families and assign players. Each family needs at least one player.</p></div><div class="setup-count">${assigned.length} ASSIGNED</div></div>
       <div class="setup-body">
+        ${timerSettingHtml()}
         <div class="family-number"><label for="familyCount"><strong>NUMBER OF FAMILIES</strong></label><input type="number" id="familyCount" min="2" step="1" value="${state.teamCount}" style="width:90px"><button class="secondary" id="applyFamilyCount">APPLY</button></div>
         <h3>UNASSIGNED PLAYERS (${available.length})</h3>
         <div class="family-unassigned">${available.map(p=>`<div class="family-member"><strong>${esc(p.name)}</strong><select class="family-move" data-family-assign="${esc(p.id)}" aria-label="Assign ${esc(p.name)}">${options()}</select></div>`).join('') || '<div class="small-muted">Everyone is assigned!</div>'}</div>
@@ -1305,7 +1433,7 @@
     const teamTurn=state.mode==='showdown'
       ? `<div class="turn-banner">${state.activeTeam ? `${esc(state.teams[state.activeTeam]?.name||'FAMILY')} IS ANSWERING` : 'WAITING FOR A FAMILY TO BUZZ'}</div>`
       : '';
-    const revealLocked = state.mode==='showdown' && !state.resolved;
+    const revealLocked = !state.resolved;
 
     return `<div class="game-grid">
       <section class="question-panel">
@@ -1340,9 +1468,10 @@
         <div class="primary-controls">
           <button class="secondary" id="hint1" ${state.hintsUsed.includes(1)?'disabled':''}>${state.hintsUsed.includes(1)?'✓ HINT 1 ON TV':'💡 SHOW HINT 1 ON TV'}</button>
           <button class="secondary" id="hint2" ${state.hintsUsed.includes(2)?'disabled':''}>${state.hintsUsed.includes(2)?'✓ HINT 2 ON TV':'💡 SHOW HINT 2 ON TV'}</button>
-          <button class="green-btn" id="reveal" ${(state.revealed||revealLocked)?'disabled':''}>${state.revealed?'✓ ANSWER IS ON TV':revealLocked?'RESOLVE ANSWER / STEAL FIRST':'SHOW ANSWER ON TV'}</button>
+          <button class="green-btn" id="reveal" ${(state.revealed||revealLocked)?'disabled':''}>${state.revealed?'✓ ANSWER IS ON TV':revealLocked?'FINISH ANSWER FIRST':'SHOW ANSWER ON TV'}</button>
         </div>
 
+        ${timerSettingHtml()}
         <div class="sub-controls">
           <button class="secondary" id="changeQ">↻ CHANGE QUESTION</button>
           <button class="secondary" id="undoBtn" ${history.length?'':'disabled'}>↶ UNDO</button>
@@ -1357,34 +1486,25 @@
   }
 
   function individualControlHtml(){
-    const wrongActive=state.resultOverlay?.kind==='wrong';
-    const canAnswer=!state.resolved && !state.revealed && !wrongActive;
     const readyForNext=state.resolved && state.revealed;
+    const answering=state.players.find(p=>p.id===state.activePlayer);
+    const stage=state.triviaTimerStage;
     return `<aside class="score-control">
-      <div class="score-title">ANSWER RESULT</div>
-      <div class="small-muted" style="text-align:center">
-        ${state.resolved
-          ? 'Question complete.'
-          : (state.revealed?'Answer is already on TV. Record the result.':'Host knows the answer. Keep taking guesses until someone gets it.')}
-      </div>
-
-      <button class="wrong-btn ${wrongActive?'active':''}" id="wrongGuess" ${canAnswer?'':'disabled'}>${wrongActive?'✕ WRONG SENT TO TV':'✕ WRONG'}</button>
-
-      <div class="small-muted" style="text-align:center">AWARD 1 POINT</div>
-      <div class="player-score-list">
-        ${sortedPlayers().map(p=>`<button class="pscore ${!state.resolved?'enabled':''}" data-award-player="${p.id}" ${state.resolved?'disabled':''}><span>${esc(p.name)}</span><strong>${p.score}</strong></button>`).join('')}
-      </div>
-
+      <div class="score-title">INDIVIDUAL SCORE</div>
+      ${state.resolved?'<div class="small-muted" style="text-align:center">Question complete.</div>':answering?`
+        <div class="small-muted" style="text-align:center">${esc(answering.name)} ${stage==='intro'?'GET READY':'IS ANSWERING'}</div>
+        <div class="family-clock"><span>${stage==='intro'?'PLAYER INTRO':'ANSWER TIME'}</span><strong data-trivia-countdown>${triviaSeconds(state)}s</strong></div>
+        <button class="teal-btn" data-award-player="${esc(answering.id)}" ${stage!=='answer'?'disabled':''}>✓ SHOW ANSWER ON TV · +1</button>
+        <button class="wrong-btn" id="wrongGuess" ${stage!=='answer'?'disabled':''}>✕ WRONG · −1 / NEXT PLAYER</button>
+      `:`<div class="small-muted" style="text-align:center">Which player buzzed? Select below. Phone buzz order comes later.</div>
+        ${state.players.map(p=>`<button class="secondary" style="width:100%;margin:3px 0" data-claim-player="${esc(p.id)}" ${state.attemptedPlayers.includes(p.id)?'disabled':''}>${esc(p.name)} ${state.attemptedPlayers.includes(p.id)?'· ALREADY ANSWERED':'BUZZED'}</button>`).join('')}
+      `}
+      <div class="small-muted" style="text-align:center;margin-top:8px">CURRENT STANDINGS</div>
+      <div class="player-score-list">${sortedPlayers().map(p=>`<div class="pscore"><span>${esc(p.name)}</span><strong>${p.score}</strong></div>`).join('')}</div>
       <button class="secondary" id="passQ" ${state.resolved?'disabled':''}>PASS · NOBODY KNOWS</button>
-
-      <div class="resolution ${state.resolved?'done':''}">${esc(state.resolution||'WAITING FOR AN ANSWER')}</div>
-
+      <div class="resolution ${state.resolved?'done':''}">${esc(state.resolution||'WAITING FOR FIRST BUZZ')}</div>
       <button class="primary next-button" id="nextQ" ${readyForNext?'':'disabled'}>NEXT QUESTION →</button>
-      <div class="gate">
-        ${readyForNext
-          ? 'Question complete.'
-          : 'Wrong guesses do not end the question. Award a point or Pass when finished.'}
-      </div>
+      <div class="gate">${readyForNext?'Question complete.':'10-second default per player · 5-second intro. Hints add 5 seconds. Wrong or timeout costs −1.'}</div>
     </aside>`;
   }
 
@@ -1404,7 +1524,7 @@
       <button class="secondary" id="passQ" ${state.resolved?'disabled':''}>PASS · NOBODY KNOWS</button>
       <div class="resolution ${state.resolved?'done':''}">${esc(state.resolution||'WAITING FOR FIRST BUZZ')}</div>
       <button class="primary next-button" id="nextQ" ${ready?'':'disabled'}>NEXT QUESTION →</button>
-      <div class="gate">${ready?'Question complete.':'Each family has one 30-second discussion attempt. Hints add 5 seconds while answering. A timeout costs −1.'}</div>
+      <div class="gate">${ready?'Question complete.':`Each family has one ${answerTimerSetting()}-second discussion attempt. Hints add 5 seconds while answering. A timeout costs −1.`}</div>
     </aside>`;
   }
   function specialHostHtml(){
@@ -1951,6 +2071,7 @@
     document.querySelectorAll('[data-family-name]').forEach(el=>el.addEventListener('change',()=>{commitFamilyNames();applyRosterToSetup();}));
     document.getElementById('startFromSetup')?.addEventListener('click',()=>{if(state.mode==='showdown')commitFamilyNames();startGame();});
 
+    document.querySelectorAll('[data-timer-step]').forEach(b=>b.addEventListener('click',()=>setTimerSeconds(answerTimerSetting()+Number(b.dataset.timerStep))));
     document.getElementById('hint1')?.addEventListener('click',()=>useHint(1));
     document.getElementById('hint2')?.addEventListener('click',()=>useHint(2));
     document.getElementById('reveal')?.addEventListener('click',revealAnswer);
@@ -1962,6 +2083,7 @@
     document.getElementById('wrongGuess')?.addEventListener('click',wrongGuess);
     document.querySelectorAll('[data-award-player]').forEach(b=>b.addEventListener('click',()=>awardIndividual(b.dataset.awardPlayer)));
     document.querySelectorAll('[data-award-team]').forEach(b=>b.addEventListener('click',()=>awardTeam(b.dataset.awardTeam)));
+    document.querySelectorAll('[data-claim-player]').forEach(b=>b.addEventListener('click',()=>claimTriviaPlayer(b.dataset.claimPlayer)));
     document.querySelectorAll('[data-claim-family]').forEach(b=>b.addEventListener('click',()=>claimFamily(b.dataset.claimFamily)));
     document.getElementById('wrongFamily')?.addEventListener('click',()=>wrongFamily(false));
     document.getElementById('passQ')?.addEventListener('click',passQuestion);
@@ -2098,11 +2220,6 @@
       <div class="tv-header-spacer"></div>
     </header>`;
   }
-  function progressHtml(s){
-    const total=s.questionOrder.length||MODES[s.mode]?.total||10;
-    return `<footer class="tv-progress"><div class="progress-label">PROGRESS</div><div class="progress-dots">${Array.from({length:total},(_,i)=>`<span class="pdot ${i<s.questionIndex?'done':i===s.questionIndex?'current':''}">${i+1}</span>`).join('')}</div></footer>`;
-  }
-  
   function connectedTVHtml(s){
     return `<div class="tv-home-screen">
       <div class="tv-home-top">
@@ -2185,12 +2302,13 @@
   function questionTVHtml(s){
     const q=s.currentQuestion;
     const pts=1;
-    const turn=s.mode==='showdown'?`<div class="turn-banner">${s.activeTeam ? `${esc(s.teams[s.activeTeam]?.name||'FAMILY')} IS ANSWERING` : 'WAITING FOR A FAMILY TO BUZZ'}</div>${s.activeTeam&&!s.resolved?`<div class="family-clock tv-family-clock"><span>DISCUSS & ANSWER</span><strong data-family-countdown>${familySeconds(s)}s</strong></div>`:''}`:'';
+    const turn=s.mode==='showdown'?`<div class="turn-banner">${s.activeTeam ? `${esc(s.teams[s.activeTeam]?.name||'FAMILY')} IS ANSWERING` : 'WAITING FOR A FAMILY TO BUZZ'}</div>${s.activeTeam&&!s.resolved?`<div class="family-clock tv-family-clock"><span>DISCUSS & ANSWER</span><strong data-family-countdown>${familySeconds(s)}s</strong></div>`:''}`:
+      (s.activePlayer&&!s.resolved?`<div class="turn-banner">${esc(s.players.find(p=>p.id===s.activePlayer)?.name||'PLAYER')} ${s.triviaTimerStage==='intro'?'GET READY':'IS ANSWERING'}</div><div class="family-clock tv-family-clock"><span>${s.triviaTimerStage==='intro'?'GET READY':'ANSWER TIME'}</span><strong data-trivia-countdown>${triviaSeconds(s)}s</strong></div>`:'');
     return `<div class="tv-pad">${headerTV()}<main class="tv-main-grid"><section class="tv-card"><div class="tv-qtop"><div class="tv-qcount">QUESTION ${s.questionIndex+1} OF ${s.questionOrder.length}</div><div class="tv-qcat">${esc(q?.category||'')}</div><div class="tv-points">${pts} POINT${pts===1?'':'S'}</div></div><div class="tv-qbody">${turn}<div class="tv-question">${esc(q?.question||'')}</div>
       ${s.hintsUsed.includes(1)?`<div class="tv-hint"><div class="label">HINT 1</div><div class="copy">${esc(q.hint1)}</div></div>`:''}
       ${s.hintsUsed.includes(2)?`<div class="tv-hint"><div class="label">HINT 2</div><div class="copy">${esc(q.hint2||'')}</div></div>`:''}
       ${s.revealed?`<div class="tv-answer"><div class="label">THE ANSWER IS</div><div class="copy">${esc(q.answer)}</div></div>`:''}
-    </div></section>${tvScorePanel(s)}</main>${progressHtml(s)}</div>`;
+    </div></section>${tvScorePanel(s)}</main></div>`;
   }
 
   function fullScoreTVHtml(s){
