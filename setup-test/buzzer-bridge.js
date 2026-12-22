@@ -55,7 +55,7 @@
   // A long game should not leave phone clock calibration stale. Refresh only between rounds.
   setInterval(()=>{if(p.playing && !p.round && !p.calibrating && !document.hidden)calibratePhone();},90000);
   window.IKT_PHONE_BUZZER={setIdentity,showBuzzer:()=>{if(p.playing){phonePanel();document.body.classList.add('ikt-phone-buzzer-visible');paintPhone();}}};
-  const h={getState:null,onWinner:null,paint:null,players:{},round:null,settle:null,cancelWatch:null,busy:false,error:'',status:'READY',order:[],seq:0};
+  const h={getState:null,getRoster:null,onWinner:null,paint:null,players:{},round:null,settle:null,cancelWatch:null,busy:false,error:'',status:'READY',order:[],seq:0};
   const eligible=()=>{
     const s=h.getState?.();if(!s||s.phase!=='question'||s.resolved)return [];
     return Object.entries(h.players).filter(([id,p])=>{
@@ -64,17 +64,30 @@
       const team=s.teamAssignments[id];return !!team&&!!s.teams[team]?.members?.length&&!s.attemptedTeams.includes(team);
     }).map(([id])=>id);
   };
-  function hostHtml(){const s=h.getState?.(),ready=eligible(),online=Object.values(h.players).filter(p=>p.online&&p.playing).length,locked=h.busy||!!h.round;
-    const can=ready.length>0&&!locked&&s?.phase==='question'&&!s?.resolved&&!s?.activePlayer&&!s?.activeTeam;
-    return `<div class="phone-buzz-host"><div class="phone-buzz-host-title">PHONE BUZZERS · TEST MODE</div><div class="small-muted">${ready.length} ready / ${online} connected</div><div class="phone-buzz-host-actions"><button class="teal-btn" id="startPhoneBuzzers" ${can?'':'disabled'}>${locked?'BUZZER ROUND RUNNING':'OPEN PHONE BUZZERS'}</button>${h.round?'<button class="secondary" id="cancelPhoneBuzzers">CANCEL ROUND</button>':''}</div><div class="small-muted">${esc(h.error||h.status)}</div>${h.order.length?`<div class="small-muted">BUZZ ORDER: ${h.order.map((v,i)=>`${i+1}. ${esc(v.playerName||v.playerId)}`).join(' · ')}</div>`:''}<div class="small-muted">Manual BUZZED buttons stay available as backup.</div></div>`;
+  function hostHtml(){
+    const s=h.getState?.(),ready=eligible();
+    const members=s?.mode==='showdown' ? (h.getRoster?.()||[]).filter(p=>p.playing) : (s?.players||[]);
+    // Use the game's actual roster, not only phones already seen by RTDB.
+    const roster=members.length?members:Object.entries(h.players).map(([id,p])=>({id,name:p.name||id}));
+    const rows=roster.map(person=>{
+      const phone=h.players[person.id];
+      const online=!!phone?.online && Date.now()-Number(phone.lastSeenAt||0)<200000;
+      const readyNow=ready.includes(person.id);
+      const status=readyNow?'READY':online?'IDLE':'OFFLINE';
+      const family=s?.mode==='showdown'?s?.teams?.[s?.teamAssignments?.[person.id]]?.name:'';
+      const position=(s?.buzzOrder||[]).findIndex(v=>v.playerId===person.id);
+      return `<div class="buzz-roster-person"><span><b>${esc(person.name)}</b>${family?`<small>${esc(family)}</small>`:''}</span><em class="buzz-status ${status.toLowerCase()}">${status}</em>${position>=0?`<strong class="buzz-rank">#${position+1}</strong>`:''}</div>`;
+    }).join('');
+    const order=s?.buzzOrder||h.order;
+    return `<div class="buzz-sidebar-content"><h3>PHONE PLAYERS</h3><div class="buzz-sidebar-summary">${ready.length} READY · ${Object.values(h.players).filter(v=>v.online&&v.playing).length} CONNECTED</div><div class="buzz-roster-list">${rows||'<div class="small-muted">Waiting for players…</div>'}</div><h3>BUZZ ORDER</h3><div class="buzz-order-list">${order.length?order.map((v,i)=>`<div><strong>${i+1}.</strong> ${esc(v.playerName||v.playerId)}${v.playerId===s?.activePlayer||v.playerId===s?.buzzerWinnerId?' ★':''}</div>`).join(''):'<div class="small-muted">Appears when players buzz.</div>'}</div><div class="buzz-sidebar-foot">${esc(h.error||h.status)}</div><button class="secondary" id="cancelPhoneBuzzers" ${h.round?'':'disabled'}>CANCEL ACTIVE BUZZER ROUND</button></div>`;
   }
   async function startRound(){
     if(h.busy||h.round)return;
-    const ids=eligible();if(!ids.length){h.error='No eligible phones. Keep phones open and wait for READY.';h.paint();return;}
+    const ids=eligible();if(!ids.length){h.error='Waiting for connected and calibrated phones. Manual selection remains available.';h.paint();return;}
     h.error='';h.status='OPENING BUZZERS…';h.order=[];h.busy=true;h.paint();const seq=++h.seq;
     try{
-      await B.calibrate('host-v11');
-      const made=await B.createRound('host-v11',ids);
+      await B.calibrate('host-v14');
+      const made=await B.createRound('host-v14',ids);
       if(seq!==h.seq)return;
       h.cancelWatch=B.watchRound(made.roundId,round=>{
         if(h.round||seq!==h.seq)return;
@@ -91,7 +104,7 @@
       });
     }catch(e){h.error=e.message||String(e);}finally{h.busy=false;h.paint();}
   }
-  function cancelRound(){h.seq++;h.settle?.cancel('host-cancelled');h.settle=null;h.cancelWatch?.();h.cancelWatch=null;h.round=null;h.status='ROUND CANCELLED';h.paint();db.ref(`sessions/${code}`).update({status:'settled'}).catch(()=>{});}
-  function attachHost({getState,onWinner,paint}){h.getState=getState;h.onWinner=onWinner;h.paint=paint;db.ref(`players/${code}`).on('value',s=>{h.players=s.val()||{};paint();});}
+  function cancelRound(options={}){if(!h.round&&!h.busy)return;h.seq++;h.settle?.cancel('host-cancelled');h.settle=null;h.cancelWatch?.();h.cancelWatch=null;h.round=null;h.status=options.silent?'WAITING FOR QUESTION':'ROUND CANCELLED';h.order=[];h.paint();db.ref(`sessions/${code}`).update({status:'settled'}).catch(()=>{});}
+  function attachHost({getState,getRoster,onWinner,paint}){h.getState=getState;h.getRoster=getRoster;h.onWinner=onWinner;h.paint=paint;db.ref(`players/${code}`).on('value',s=>{h.players=s.val()||{};paint();});}
   window.IKT_HOST_BUZZER={attachHost,hostHtml,startRound,cancelRound};
 })();

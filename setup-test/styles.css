@@ -1190,3 +1190,30 @@ body.ikt-phone-buzzer-visible .phone-buzzer-status{font-size:clamp(18px,5vw,25px
 body.ikt-phone-buzzer-visible .phone-buzzer-help{margin-top:0}
 @media (max-height:550px){body.ikt-phone-buzzer-visible #phoneBuzzerPanel{justify-content:flex-start;gap:8px}
 body.ikt-phone-buzzer-visible #phoneBuzzButton{min-height:135px}}
+
+/* v14 — fixed left Host buzzer status/order sidebar */
+.game-grid.with-buzzer-sidebar{grid-template-columns:minmax(195px,240px) minmax(0,1fr) minmax(280px,350px);gap:9px}
+.host-buzzer-sidebar{min-width:0;min-height:0;overflow:hidden;border:2px solid var(--gold);border-radius:18px;background:#071c27;padding:10px}
+.buzz-sidebar-content{display:flex;flex-direction:column;gap:8px;height:100%;min-height:0}
+.buzz-sidebar-content h3{font-size:14px;color:#e9d9ac;letter-spacing:.05em;margin:0}
+.buzz-sidebar-summary{font-size:12px;color:#83c8bd;font-weight:900}
+.buzz-roster-list{overflow-y:auto;min-height:0;flex:1;border-block:1px solid #37545a;padding:6px 0}
+.buzz-roster-person{display:flex;align-items:center;gap:4px;border-bottom:1px solid #213842;padding:7px 0;font-size:13px}
+.buzz-roster-person>span{min-width:0;flex:1;overflow-wrap:anywhere}
+.buzz-roster-person small{display:block;color:#9aaab3;font-size:10px}
+.buzz-status{font-size:9px;font-style:normal;font-weight:900;padding:4px;border-radius:5px;background:#334751;color:#e5e9ee}
+.buzz-status.ready{background:#125d46;color:#9effd6}
+.buzz-status.offline{background:#573439;color:#ffc4bf}
+.buzz-rank{font-size:13px;color:#e4ba60}
+.buzz-order-list{flex:0 1 140px;overflow-y:auto;font-size:12px;line-height:1.6;color:#f9f2e2}
+.buzz-sidebar-foot{font-size:11px;color:#9eb3bb;overflow-wrap:anywhere}
+.host-buzzer-sidebar button{font-size:10px;padding:7px}
+.tv-buzz-strip{margin:8px auto;padding:7px 10px;border-radius:8px;background:rgba(19,47,56,.9);color:#d6ecea;font-size:clamp(11px,1.2vw,17px);width:fit-content;max-width:100%}
+.tv-buzz-strip strong{color:#e2c27f;margin-right:7px}
+.buzzer-winner-announcement{font-size:clamp(22px,2.9vw,40px)!important;background:linear-gradient(90deg,#166353,#2f8c76)!important;color:#fff!important;border:2px solid #e0ca8c;border-radius:12px;padding:16px 10px!important}
+.tv-opening{height:100%;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:26px;text-align:center;background:#061823;color:#e8d49d;font-size:clamp(24px,3vw,50px);font-weight:900}
+.tv-opening img{width:min(40vw,400px);max-height:25vh;object-fit:contain}
+.tv-opening strong{font-size:clamp(95px,13vw,210px);line-height:1;color:#f8f0d7}
+.host-opening-timer{font-size:80px;color:#e8d49d}
+@media(max-width:1100px){.game-grid.with-buzzer-sidebar{grid-template-columns:minmax(150px,190px) minmax(0,1fr) 285px}.host-buzzer-sidebar{padding:6px}.buzz-roster-person{font-size:11px}}
+@media(max-width:760px){.game-grid.with-buzzer-sidebar{height:auto;grid-template-columns:minmax(0,1fr)}.host-buzzer-sidebar{max-height:260px}.buzz-roster-list{max-height:140px}.buzz-order-list{max-height:70px}}
