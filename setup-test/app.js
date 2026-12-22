@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const BUILD = '3.1.1-staging-header-preview-v19';
+  const BUILD = '3.1.1-staging-family-announcements-v21';
   const Q = window.IKT_QUESTIONS;
   const FIREBASE_CONFIG = window.IKT_FIREBASE_CONFIG || {};
   const params = new URLSearchParams(location.search);
@@ -2563,9 +2563,16 @@
     const winnerName=s.buzzerWinnerId ? ((s.players||[]).find(p=>p.id===s.buzzerWinnerId)?.name||(s.buzzOrder||[]).find(p=>p.playerId===s.buzzerWinnerId)?.playerName) : '';
     const familyName=s.activeTeam?s.teams?.[s.activeTeam]?.name:'';
     const anyAnswering=!!(s.mode==='showdown'?s.activeTeam:s.activePlayer);
-    const who=s.mode==='showdown'?`${esc(winnerName||familyName||'FAMILY')}${winnerName&&familyName?` · ${esc(familyName)}`:''}`:esc((s.players||[]).find(p=>p.id===s.activePlayer)?.name||winnerName||'PLAYER');
+    // Family Showdown is a team competition: announce only the family on TV.
+    // Individual buzzer identity remains available in Host buzz order.
+    const who=s.mode==='showdown'
+      ? esc(familyName||'FAMILY')
+      : esc((s.players||[]).find(p=>p.id===s.activePlayer)?.name||winnerName||'PLAYER');
+    const hasEarlierTurn = s.mode==='showdown'
+      ? (s.attemptedTeams||[]).length>0
+      : (s.attemptedPlayers||[]).length>0;
     const turn=!s.resolved&&anyAnswering?(announcing
-      ? `<div class="turn-banner buzzer-winner-announcement">${who} ${((s.attemptedPlayers||[]).length+(s.attemptedTeams||[]).length)>0?'YOUR TURN':'BUZZED FIRST'}</div>`
+      ? `<div class="turn-banner buzzer-winner-announcement">${who} ${hasEarlierTurn?"— YOU'RE NEXT":'BUZZED FIRST'}</div>`
       : `<div class="family-clock tv-family-clock tv-answer-clock"><span>${s.mode==='showdown'?'FAMILY DISCUSSION':'ANSWER TIME'}</span><strong ${s.mode==='showdown'?'data-family-countdown':'data-trivia-countdown'}>${s.mode==='showdown'?familySeconds(s):triviaSeconds(s)}s</strong></div>`):'';
     return `<div class="tv-pad tv-question-layout">${headerTV()}<main class="tv-main-grid"><section class="tv-card"><div class="tv-qtop"><div class="tv-qcat">${esc(q?.category||'')}</div><div class="tv-points">1 POINT</div></div><div class="tv-qbody">${turn}<div class="tv-question">${esc(q?.question||'')}</div>
       ${s.hintsUsed.includes(1)?`<div class="tv-hint"><div class="label">HINT 1</div><div class="copy">${esc(q.hint1)}</div></div>`:''}
