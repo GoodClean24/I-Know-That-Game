@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const BUILD = '3.1.1-staging-buzzer-v11';
+  const BUILD = '3.1.1-staging-buzzer-v12';
   const Q = window.IKT_QUESTIONS;
   const FIREBASE_CONFIG = window.IKT_FIREBASE_CONFIG || {};
   const params = new URLSearchParams(location.search);
@@ -2635,6 +2635,7 @@
         <div class="small-muted">YOUR NAME</div>
         <input id="registerName" maxlength="18" value="${esc(playerDraftName)}" placeholder="Enter your name" class="player-input">
         <div class="player-join-status" id="playerJoinStatus">${myRosterEntry?(playing?'✓ YOU ARE PLAYING':'YOU ARE SITTING OUT'):'NOT JOINED YET'}</div>
+        ${playing?'<button type="button" id="returnToBuzzer" class="teal-btn" style="width:100%;margin-top:10px">OPEN MY BUZZER</button>':''}
         <div class="player-join-buttons"><button id="registerPlaying" class="primary">SAVE & PLAY</button><button id="registerSitting" class="secondary">SIT OUT</button></div>
         ${takeoverName?`<button id="takeoverMyName" class="teal-btn" style="margin-top:10px">THIS IS ME — TAKE OVER THIS NAME</button>`:''}
         <p class="small-muted">Sitting out saves your name for another game. A new phone can reclaim your name.</p>
@@ -2645,6 +2646,7 @@
       playerDirty=true;
       takeoverName='';
     });
+    document.getElementById('returnToBuzzer')?.addEventListener('click',()=>window.IKT_PHONE_BUZZER?.showBuzzer());
     document.getElementById('registerPlaying').onclick=()=>submitPlayerRegistration(true,false);
     document.getElementById('registerSitting').onclick=()=>submitPlayerRegistration(false,false);
     document.getElementById('takeoverMyName')?.addEventListener('click',()=>{

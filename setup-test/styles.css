@@ -1170,15 +1170,23 @@ button:disabled{opacity:.35;cursor:not-allowed}
 .phone-buzz-host-actions{display:flex;flex-wrap:wrap;gap:7px}
 .phone-buzz-host-actions button{flex:1;min-width:150px}
 
-/* Allow the phone to display the buzzer */
-body:has(#phoneBuzzerPanel) {
-  height: auto;
-  min-height: 100dvh;
-  overflow-y: auto;
+/* v12: The phone's registered player gets a full-screen buzzer, not an off-screen panel.
+   Only the playing phone shows this overlay; registration remains behind EDIT PLAYER. */
+body.ikt-phone-buzzer-visible #phoneBuzzerPanel{
+  display:flex!important;position:fixed;inset:0;z-index:10000;
+  width:100%;max-width:none;height:100dvh;max-height:none;margin:0;
+  padding:max(18px,env(safe-area-inset-top)) 16px max(24px,env(safe-area-inset-bottom));
+  border:0;border-radius:0;overflow-y:auto;
+  flex-direction:column;justify-content:center;align-items:stretch;gap:16px;
+  background:#061923;box-shadow:none;
 }
-
-body:has(#phoneBuzzerPanel) #app {
-  height: auto;
-  min-height: 0;
-}
-
+#phoneBuzzerPanel{display:none}
+.phone-buzzer-top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.phone-buzzer-edit{font-size:12px;font-weight:800;color:#f1dbaa;border:1px solid #85714d;
+  border-radius:9px;padding:9px;background:#112b36;white-space:nowrap}
+body.ikt-phone-buzzer-visible #phoneBuzzButton{flex:1;min-height:180px;max-height:55dvh;
+  font-size:clamp(40px,14vw,72px);border-radius:24px}
+body.ikt-phone-buzzer-visible .phone-buzzer-status{font-size:clamp(18px,5vw,25px);min-height:36px}
+body.ikt-phone-buzzer-visible .phone-buzzer-help{margin-top:0}
+@media (max-height:550px){body.ikt-phone-buzzer-visible #phoneBuzzerPanel{justify-content:flex-start;gap:8px}
+body.ikt-phone-buzzer-visible #phoneBuzzButton{min-height:135px}}

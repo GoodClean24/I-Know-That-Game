@@ -10,8 +10,9 @@
   function phonePanel(){
     let e=document.getElementById('phoneBuzzerPanel');if(e)return e;
     e=document.createElement('section');e.id='phoneBuzzerPanel';e.className='phone-buzzer-panel';
-    e.innerHTML='<div class="phone-buzzer-head">YOUR BUZZER</div><div id="phoneBuzzStatus" class="phone-buzzer-status">JOIN THE GAME TO ENABLE</div><button id="phoneBuzzButton" class="phone-buzzer-button" disabled>WAITING</button><div class="phone-buzzer-help">Keep this page open on your phone. Wait until the buzzer turns green.</div>';
+    e.innerHTML='<div class="phone-buzzer-top"><div class="phone-buzzer-head">I KNOW THAT! · YOUR BUZZER</div><button type="button" id="phoneBuzzEdit" class="phone-buzzer-edit">EDIT PLAYER</button></div><div id="phoneBuzzStatus" class="phone-buzzer-status">JOIN THE GAME TO ENABLE</div><button id="phoneBuzzButton" class="phone-buzzer-button" disabled>WAITING</button><div class="phone-buzzer-help">Keep this page open on your phone. Wait until the buzzer turns green.</div>';
     document.body.appendChild(e);p.button=e.querySelector('#phoneBuzzButton');
+    e.querySelector('#phoneBuzzEdit').addEventListener('click',()=>{document.body.classList.remove('ikt-phone-buzzer-visible');window.scrollTo(0,0);});
     B.bindBuzzer(p.button,()=>({enabled:p.active&&p.playing&&!p.submitted&&!document.hidden,playerId:p.id,playerName:p.name,roundId:p.round?.roundId,buzzerOpensAt:p.round?.buzzerOpensAt,buttonOpenedAtServerMs:p.openAt,reducedAccuracy:false}),()=>{p.submitted=true;p.active=false;p.status='BUZZ RECEIVED';paintPhone();});
     window.addEventListener('ikt-buzz-error',ev=>{p.error=ev.detail?.message||'Buzz failed';p.submitted=false;p.status='BUZZ FAILED — TRY AGAIN';paintPhone();});
     document.addEventListener('visibilitychange',()=>{
@@ -46,13 +47,14 @@
   async function setIdentity(id,name,playing){
     phonePanel();if(p.id!==id){clearRound();p.calibrated=false;B.clearCalibration();}
     p.id=id;p.name=name||'';p.playing=!!playing&&!!name;
+    document.body.classList.toggle('ikt-phone-buzzer-visible',p.playing);
     if(!p.playing){p.active=false;p.status=name?'SITTING OUT — BUZZER OFF':'SAVE & PLAY FIRST';if(id)await publish({ready:false,paused:false});paintPhone();return;}
     db.ref(`players/${code}/${id}`).onDisconnect().update({online:false,ready:false}).catch(()=>{});
     listenSession();if(!p.calibrated)await calibratePhone();else await publish({ready:true,paused:false});paintPhone();
   }
   // A long game should not leave phone clock calibration stale. Refresh only between rounds.
   setInterval(()=>{if(p.playing && !p.round && !p.calibrating && !document.hidden)calibratePhone();},90000);
-  window.IKT_PHONE_BUZZER={setIdentity};
+  window.IKT_PHONE_BUZZER={setIdentity,showBuzzer:()=>{if(p.playing){phonePanel();document.body.classList.add('ikt-phone-buzzer-visible');paintPhone();}}};
   const h={getState:null,onWinner:null,paint:null,players:{},round:null,settle:null,cancelWatch:null,busy:false,error:'',status:'READY',order:[],seq:0};
   const eligible=()=>{
     const s=h.getState?.();if(!s||s.phase!=='question'||s.resolved)return [];
