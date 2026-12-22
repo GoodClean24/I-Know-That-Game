@@ -1141,3 +1141,18 @@ button:disabled{opacity:.35;cursor:not-allowed}
 .tv-question-layout .tv-qtop{grid-template-columns:minmax(0,1fr) auto;}
 .tv-question-layout .tv-qcat{text-align:left;}
 @media(max-height:800px){.tv-question-layout.tv-pad{grid-template-rows:58px minmax(0,1fr);row-gap:7px}.tv-question-layout .tv-game-header,.tv-question-layout .tv-game-header .tv-header-center{height:58px}.tv-question-layout .tv-game-header .logo-wrap{height:56px}.tv-question-layout .tv-game-header .logo{width:104px;max-height:55px}}
+
+/* V10: Keep the scoreboard anchored while question/hints/timers change. */
+.tv-question-layout .tv-main-grid{align-items:stretch;min-height:0;}
+.tv-question-layout .tv-score-panel{align-self:stretch;min-height:0;overflow-y:auto;align-content:start;}
+.tv-question-layout .tv-card{min-height:0;}
+.score-adjust-modal{max-width:530px;width:min(92vw,530px);}
+.score-adjust-modal label{display:block;margin:12px 0 5px;font-weight:900;}
+.score-adjust-target,.score-adjust-set input{width:100%;padding:12px;background:#102b40;border:2px solid #7a9eaf;border-radius:9px;color:white;font:inherit;}
+.score-adjust-current{margin-top:13px;text-align:center;font-weight:900;color:#fff4cf;}
+.score-adjust-current strong{font-size:29px;color:#f4c14e;margin-left:12px;}
+.score-adjust-controls{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0;}
+.score-adjust-controls button{min-width:0;}
+.score-adjust-set{display:grid;grid-template-columns:1fr auto;gap:9px;align-items:end;}
+.score-adjust-set label{grid-column:1/-1;margin:0;}
+@media(max-width:480px){.score-adjust-controls,.score-adjust-set{grid-template-columns:1fr;}}

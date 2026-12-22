@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const BUILD = '3.1.1-staging-timers-v9';
+  const BUILD = '3.1.1-staging-scores-v10';
   const Q = window.IKT_QUESTIONS;
   const FIREBASE_CONFIG = window.IKT_FIREBASE_CONFIG || {};
   const params = new URLSearchParams(location.search);
@@ -226,7 +226,8 @@
       special:null,
       createdAtMs:Date.now(),
       updatedAtMs:Date.now(),
-      syncRevision:0
+      syncRevision:0,
+      scoreAdjustments:[]
     };
   }
 
@@ -1469,6 +1470,7 @@
         <div class="sub-controls">
           <button class="secondary" id="changeQ">↻ CHANGE QUESTION</button>
           <button class="secondary" id="undoBtn" ${history.length?'':'disabled'}>↶ UNDO</button>
+          <button class="secondary" id="adjustScoresBtn">± ADJUST SCORES</button>
           <button class="secondary" id="showScore">${state.tvOverride==='scoreboard'?'← RETURN TO QUESTION':'▤ SHOW SCORE'}</button>
           <button class="secondary" id="pauseTv">${state.tvOverride==='pause'?'▶ RESUME TV':'Ⅱ PAUSE TV'}</button>
           ${state.mode==='showdown'?'<button class="secondary" id="editFamiliesBtn">✎ EDIT FAMILIES</button>':'<button class="secondary" id="specialsBtn">★ SPECIALS</button>'}
@@ -1977,6 +1979,66 @@
       <div class="center-actions"><button class="primary" id="newGame">NEW GAME</button><button class="secondary" id="previewFinal">TV PREVIEW</button></div>
     </section></div>`;
   }
+  // Host-only safety net for score corrections. Never change the current question,
+  // answer timer, attempt list, or family assignments.
+  function openScoreAdjustment(){
+    if(state.phase!=='question' || !['trivia','showdown'].includes(state.mode))return;
+    document.getElementById('scoreAdjustOverlay')?.remove();
+    const isFamily=state.mode==='showdown';
+    const candidates=isFamily
+      ? Object.entries(state.teams).map(([id,t])=>({id,name:t.name,score:t.score}))
+      : state.players.map(p=>({id:p.id,name:p.name,score:p.score}));
+    if(!candidates.length)return;
+    const dialog=document.createElement('div');
+    dialog.id='scoreAdjustOverlay';dialog.className='overlay';
+    dialog.innerHTML=`<div class="modal score-adjust-modal" role="dialog" aria-modal="true" aria-labelledby="scoreAdjustHeading">
+      <h2 id="scoreAdjustHeading">ADJUST ${isFamily?'FAMILY':'PLAYER'} SCORES</h2>
+      <p class="small-muted">Host backup. Select ${isFamily?'a family':'a player'}, then add, deduct, or set the exact score. Changes sync to the TV.</p>
+      <label for="scoreAdjustTarget">${isFamily?'FAMILY':'PLAYER'}</label>
+      <select id="scoreAdjustTarget" class="score-adjust-target">${candidates.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} · ${c.score} points</option>`).join('')}</select>
+      <div class="score-adjust-current">CURRENT SCORE: <strong id="scoreAdjustCurrent"></strong></div>
+      <div class="score-adjust-controls"><button class="wrong-btn" type="button" data-score-delta="-1">− 1 POINT</button><button class="teal-btn" type="button" data-score-delta="1">+ 1 POINT</button></div>
+      <div class="score-adjust-set"><label for="scoreAdjustValue">OR ENTER EXACT SCORE</label><input id="scoreAdjustValue" type="number" min="-9999" max="9999" step="1" inputmode="numeric"><button class="secondary" type="button" id="scoreAdjustSet">SET SCORE</button></div>
+      <div class="small-muted" id="scoreAdjustError" role="status"></div>
+      <div class="modal-actions" style="margin-top:15px"><button class="secondary" type="button" id="scoreAdjustClose">CLOSE</button></div>
+    </div>`;
+    document.body.appendChild(dialog);
+    const target=dialog.querySelector('#scoreAdjustTarget');
+    const current=dialog.querySelector('#scoreAdjustCurrent');
+    const input=dialog.querySelector('#scoreAdjustValue');
+    const error=dialog.querySelector('#scoreAdjustError');
+    function getTarget(){
+      return isFamily?state.teams[target.value]:state.players.find(p=>p.id===target.value);
+    }
+    function updateCurrent(){const t=getTarget();current.textContent=t?String(t.score):'—';input.value=t?String(t.score):'';}
+    async function applyScore(value){
+      const t=getTarget();
+      if(!t){error.textContent='That player or family is no longer in this game.';return;}
+      if(!Number.isSafeInteger(value)||value < -9999 || value > 9999){error.textContent='Enter a whole number between −9999 and 9999.';return;}
+      const before=Number(t.score)||0;
+      if(value===before)return;
+      snapshotForUndo();
+      t.score=value;
+      state.scoreAdjustments ||= [];
+      state.scoreAdjustments.push({atMs:Date.now(),mode:state.mode,targetId:target.value,targetName:t.name,from:before,to:value});
+      if(state.scoreAdjustments.length>100)state.scoreAdjustments.shift();
+      dialog.remove();
+      await sync();
+    }
+    dialog.querySelectorAll('[data-score-delta]').forEach(b=>b.addEventListener('click',()=>{
+      const t=getTarget();if(t)void applyScore(Number(t.score)+Number(b.dataset.scoreDelta));
+    }));
+    dialog.querySelector('#scoreAdjustSet').addEventListener('click',()=>{
+      if(input.value.trim()===''){error.textContent='Enter an exact score first.';return;}
+      const value=Number(input.value);
+      void applyScore(value);
+    });
+    target.addEventListener('change',()=>{error.textContent='';updateCurrent();});
+    dialog.querySelector('#scoreAdjustClose').addEventListener('click',()=>dialog.remove());
+    dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.remove();});
+    updateCurrent();
+  }
+
   function bindHost(){
     document.getElementById('editFamiliesBtn')?.addEventListener('click',beginFamilyEdit);
     document.getElementById('cancelFamilyEdit')?.addEventListener('click',()=>{familyEditDraft=null;if(state.tvOverride!=='pause')resumeFamilyClock();sync();});
@@ -2070,6 +2132,7 @@
     document.getElementById('reveal')?.addEventListener('click',revealAnswer);
     document.getElementById('changeQ')?.addEventListener('click',changeQuestion);
     document.getElementById('undoBtn')?.addEventListener('click',undo);
+    document.getElementById('adjustScoresBtn')?.addEventListener('click',openScoreAdjustment);
     document.getElementById('showScore')?.addEventListener('click',()=>toggleTvOverride('scoreboard'));
     document.getElementById('pauseTv')?.addEventListener('click',()=>toggleTvOverride('pause'));
     document.getElementById('specialsBtn')?.addEventListener('click',showSpecialMenu);
