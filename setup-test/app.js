@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const BUILD = '3.1.1-staging-scores-v10';
+  const BUILD = '3.1.1-staging-buzzer-v11';
   const Q = window.IKT_QUESTIONS;
   const FIREBASE_CONFIG = window.IKT_FIREBASE_CONFIG || {};
   const params = new URLSearchParams(location.search);
@@ -1467,6 +1467,7 @@
         </div>
 
         ${timerSettingHtml()}
+        ${window.IKT_HOST_BUZZER?.hostHtml()||''}
         <div class="sub-controls">
           <button class="secondary" id="changeQ">↻ CHANGE QUESTION</button>
           <button class="secondary" id="undoBtn" ${history.length?'':'disabled'}>↶ UNDO</button>
@@ -1995,7 +1996,7 @@
       <h2 id="scoreAdjustHeading">ADJUST ${isFamily?'FAMILY':'PLAYER'} SCORES</h2>
       <p class="small-muted">Host backup. Select ${isFamily?'a family':'a player'}, then add, deduct, or set the exact score. Changes sync to the TV.</p>
       <label for="scoreAdjustTarget">${isFamily?'FAMILY':'PLAYER'}</label>
-      <select id="scoreAdjustTarget" class="score-adjust-target">${candidates.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} · ${c.score} points</option>`).join('')}</select>
+      <select id="scoreAdjustTarget" class="score-adjust-target">${candidates.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select>
       <div class="score-adjust-current">CURRENT SCORE: <strong id="scoreAdjustCurrent"></strong></div>
       <div class="score-adjust-controls"><button class="wrong-btn" type="button" data-score-delta="-1">− 1 POINT</button><button class="teal-btn" type="button" data-score-delta="1">+ 1 POINT</button></div>
       <div class="score-adjust-set"><label for="scoreAdjustValue">OR ENTER EXACT SCORE</label><input id="scoreAdjustValue" type="number" min="-9999" max="9999" step="1" inputmode="numeric"><button class="secondary" type="button" id="scoreAdjustSet">SET SCORE</button></div>
@@ -2133,6 +2134,8 @@
     document.getElementById('changeQ')?.addEventListener('click',changeQuestion);
     document.getElementById('undoBtn')?.addEventListener('click',undo);
     document.getElementById('adjustScoresBtn')?.addEventListener('click',openScoreAdjustment);
+    document.getElementById('startPhoneBuzzers')?.addEventListener('click',()=>window.IKT_HOST_BUZZER?.startRound());
+    document.getElementById('cancelPhoneBuzzers')?.addEventListener('click',()=>window.IKT_HOST_BUZZER?.cancelRound());
     document.getElementById('showScore')?.addEventListener('click',()=>toggleTvOverride('scoreboard'));
     document.getElementById('pauseTv')?.addEventListener('click',()=>toggleTvOverride('pause'));
     document.getElementById('specialsBtn')?.addEventListener('click',showSpecialMenu);
@@ -2694,6 +2697,7 @@
       const incoming=currentPlayerId?(members['p_'+currentPlayerId]||null):null;
       const before=JSON.stringify(myRosterEntry);
       myRosterEntry=incoming;
+      window.IKT_PHONE_BUZZER?.setIdentity(currentPlayerId,incoming?.name||'',Boolean(incoming?.playing)).catch(console.warn);
       // Other people joining do not replace this player's focused name input.
       if(before===JSON.stringify(incoming))return;
       const nameEl=document.getElementById('registerName');
@@ -2728,6 +2732,30 @@
     });
   }
 
+  /* A5 buzzer bridge, staging only. Existing manual controls remain the fallback. */
+  if(VIEW==='host' && window.IKT_HOST_BUZZER){
+    window.IKT_HOST_BUZZER.attachHost({
+      getState:()=>state,
+      paint:()=>{if(VIEW==='host')renderHost();},
+      onWinner:async (playerId,result)=>{
+        if(state.phase!=='question'||state.resolved)return;
+        if(state.mode==='trivia'){
+          if(state.players.some(p=>p.id===playerId)&&!state.attemptedPlayers.includes(playerId))
+            await claimTriviaPlayer(playerId);
+        }else if(state.mode==='showdown'){
+          const familyId=state.teamAssignments[playerId];
+          if(familyId && !state.attemptedTeams.includes(familyId)){
+            await claimFamily(familyId);
+            if(state.activeTeam===familyId){
+              const p=familyRoster.find(p=>p.id===playerId);
+              state.resolution=`${p?.name||'PLAYER'} BUZZED FOR ${state.teams[familyId].name}`;
+              await sync();
+            }
+          }
+        }
+      }
+    });
+  }
   /* boot */
   if(VIEW==='tv') renderTVRoute();
   else if(VIEW==='player') startPlayerRoute();
