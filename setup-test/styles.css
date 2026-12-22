@@ -1101,3 +1101,14 @@ button:disabled{opacity:.35;cursor:not-allowed}
 .home-join-link{font-size:12px;color:var(--teal);overflow-wrap:anywhere}
 @media(max-height:760px){.home-card{padding:12px 17px}.home-hero .logo{width:140px}.home-hero h1{font-size:23px}.mode-grid-two .mode-card{min-height:90px;padding:11px}.mode-grid-two .mode-card h2{font-size:20px}.mode-grid-two .mode-card .icon{font-size:22px}.home-join{margin-top:10px;padding:7px}.home-qr{width:105px;height:105px}}
 @media(max-width:650px){.home-join{gap:10px}.home-qr{width:95px;height:95px}.home-join-copy h2{font-size:17px}.home-join-copy p,.home-join-link{font-size:10px}.mode-grid-two .mode-card h2{font-size:18px}}
+
+/* Family Showdown setup v5 */
+.family-number{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:24px}
+.family-number input,.family-name-input,.family-move{background:#112b44;color:#fff;border:1px solid #50718b;border-radius:8px;padding:8px;font:inherit}
+.family-unassigned,.family-buckets{display:grid;grid-template-columns:repeat(auto-fit,minmax(235px,1fr));gap:12px;margin:12px 0 22px}
+.family-setup-bucket{background:#0a2941;border:2px solid #36749d;border-radius:14px;padding:15px;min-height:130px}
+.family-name-input{display:block;width:100%;margin-top:5px;font-weight:800}
+.family-bucket-count{font-size:12px;font-weight:800;color:#9bded9;margin:10px 0}
+.family-member{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#123c54;border-radius:8px;padding:8px;margin:5px 0;min-width:0}
+.family-member strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.family-move{max-width:55%;font-size:12px}
+.team-standing-list{max-height:52vh;overflow-y:auto}

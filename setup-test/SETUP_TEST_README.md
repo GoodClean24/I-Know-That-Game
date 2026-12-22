@@ -1,3 +1,5 @@
+STAGING V5: See CHANGELOG_V5.md for Family Showdown changes.
+
 # I KNOW THAT! — Staging Setup v3 (NOT LIVE)
 
 ## Where to upload

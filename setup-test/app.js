@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const BUILD = '3.1.1-staging-home-v4';
+  const BUILD = '3.1.1-staging-families-v5';
   const Q = window.IKT_QUESTIONS;
   const FIREBASE_CONFIG = window.IKT_FIREBASE_CONFIG || {};
   const params = new URLSearchParams(location.search);
@@ -196,14 +196,17 @@
       mode:'',
       phase:'home',
       players:[],
-      teams:{nextgen:{name:'NEXT GEN',score:0,members:[]},oldschool:{name:'OLD SCHOOL',score:0,members:[]}},
+      teams:{family1:{name:'FAMILY 1',score:0,members:[]},family2:{name:'FAMILY 2',score:0,members:[]}},
+      teamCount:2,
+      teamAssignments:{},
+      attemptedTeams:[],
       questionIndex:0,
       questionOrder:[],
       currentQuestion:null,
       hintsUsed:[],
       revealed:false,
       resolved:false,
-      activeTeam:'nextgen',
+      activeTeam:null,
       stealTeam:null,
       resolution:'',
       tvOverride:'',
@@ -250,12 +253,7 @@
     return arr.map(x=>x.id).sort(()=>Math.random()-.5);
   }
   function currentPoints(){
-    if(state.mode!=='showdown') return 1;
-    const n=state.questionIndex+1;
-    if(n<=5) return 1;
-    if(n<=10) return 2;
-    if(n<=15) return 3;
-    return 4;
+    return 1;
   }
 
   async function sync(){
@@ -300,8 +298,9 @@
     if(state.phase!=='players') return;
     const eligible=rosterForMode();
     if(state.mode==='showdown'){
-      state.teams.nextgen.members=eligible.filter(p=>p.team==='nextgen').map(p=>p.name);
-      state.teams.oldschool.members=eligible.filter(p=>p.team==='oldschool').map(p=>p.name);
+      for(const [key,team] of Object.entries(state.teams)){
+        team.members=eligible.filter(p=>state.teamAssignments[p.id]===key).map(p=>p.name);
+      }
     }else{
       state.players=eligible.slice(0,15).map(p=>({id:p.id,name:p.name,score:0}));
     }
@@ -332,8 +331,8 @@
   function prepareGame(){
     const bank=questionBank(state.mode);
     if(state.mode==='showdown'){
-      // Draw 5 random questions from each point tier so every Showdown is 20
-      // questions while preserving the locked 1/2/3/4-point progression.
+      // Retain a mixture from the existing Showdown bank while the larger
+      // question database is being built. Every regular question scores 1.
       state.questionOrder=[1,2,3,4].flatMap(points =>
         shuffledIds(bank.filter(q=>q.points===points)).slice(0,5)
       );
@@ -355,7 +354,7 @@
     state.resolution='';
     state.resultOverlay=null;
     state.stealTeam=null;
-    if(state.mode==='showdown') state.activeTeam = state.questionIndex%2===0 ? 'nextgen':'oldschool';
+    if(state.mode==='showdown'){state.activeTeam=null;state.attemptedTeams=[];}
   }
 
   let startingGame=false;
@@ -363,7 +362,7 @@
     if(startingGame || state.phase!=='players') return;
     applyRosterToSetup();
     if(state.mode==='showdown'){
-      if(!state.teams.nextgen.members.length || !state.teams.oldschool.members.length) return;
+      if(Object.values(state.teams).filter(t=>t.members.length).length<2) return;
     }else if(state.players.length<1) return;
     startingGame=true;
     lastSyncStatus='STARTING…';
@@ -479,55 +478,32 @@
     await revealThenResult('NO POINTS','NO POINTS AWARDED','neutral');
   }
 
-  async function awardTeam(team){
-    if(state.resolved) return;
-
-    // Before a steal, only the active team can score.
-    // During a steal, only the stealing team can score.
-    if(state.stealTeam){
-      if(team!==state.stealTeam) return;
-    }else if(team!==state.activeTeam){
-      return;
-    }
-
-    snapshotForUndo();
-
-    const pts=currentPoints();
-    state.teams[team].score += pts;
-
-    // FAMILY SHOWDOWN scoring is one Host tap:
-    // add the points + reveal the answer + show who received the points.
-    state.resolved=true;
-    state.revealed=true;
-    state.resolution=`${state.teams[team].name} +${pts}`;
-
-    await revealThenResult(
-      `${state.teams[team].name} +${pts}`,
-      `POINT${pts===1?'':'S'} AWARDED`,
-      'score'
-    );
+  async function claimFamily(team){
+    if(state.mode!=='showdown'||state.resolved||state.activeTeam||!state.teams[team]||state.attemptedTeams.includes(team)||!state.teams[team].members.length)return;
+    snapshotForUndo();state.activeTeam=team;state.resultOverlay=null;state.resolution=state.teams[team].name+' ANSWERING';await sync();
   }
-
-  async function offerSteal(){
-    if(state.mode!=='showdown' || state.revealed || state.resolved || state.stealTeam) return;
+  async function awardTeam(team){
+    if(state.resolved || team!==state.activeTeam||!state.teams[team])return;
     snapshotForUndo();
-    state.stealTeam = state.activeTeam==='nextgen'?'oldschool':'nextgen';
-    state.resolution=`${state.teams[state.stealTeam].name} CAN STEAL`;
-    addResultOverlay('✕','WRONG — STEAL CHANCE','wrong');
+    state.teams[team].score+=1;
+    state.resolved=true;state.revealed=true;
+    state.resolution=`${state.teams[team].name} +1`;
+    await revealThenResult(`${state.teams[team].name} +1`,'POINT AWARDED','score');
+  }
+  async function wrongFamily(){
+    const team=state.activeTeam;
+    if(!team||state.resolved||state.attemptedTeams.includes(team))return;
+    snapshotForUndo();
+    state.teams[team].score-=1;
+    state.attemptedTeams.push(team);
+    state.activeTeam=null;
+    state.resolution=state.teams[team].name+' -1 · NEXT FAMILY MAY ANSWER';
+    addResultOverlay('✕',`${state.teams[team].name} -1 · WRONG`,'wrong');
+    if(Object.entries(state.teams).every(([k,t])=>!t.members.length||state.attemptedTeams.includes(k))){
+      state.resolved=true;state.revealed=true;
+    }
     await sync();
   }
-
-  async function stealMissed(){
-    if(!state.stealTeam || state.resolved) return;
-    snapshotForUndo();
-
-    state.resolved=true;
-    state.revealed=true;
-    state.resolution='NO POINTS';
-
-    await revealThenResult('NO POINTS','NO POINTS AWARDED','neutral');
-  }
-
   async function nextQuestion(){
     if(!state.resolved || !state.revealed) return;
     snapshotForUndo();
@@ -1062,6 +1038,7 @@
   }
 
   function playersHtml(){
+    if(state.mode==='showdown') return showdownSetupHtml();
     const eligible=rosterForMode();
     const included=state.mode==='showdown'?eligible:eligible.slice(0,15);
     const excluded=state.mode==='showdown'?[]:eligible.slice(15);
@@ -1088,12 +1065,59 @@
       <div class="setup-footer"><span class="small-muted">Only marked PLAYING names count. TV connects automatically.</span><button class="primary" id="startFromSetup" ${enough?'':'disabled'}>START GAME →</button></div>
     </section></div>`;
   }
+  function showdownSetupHtml(){
+    const active=familyRoster.filter(p=>p.playing);
+    const teams=Object.entries(state.teams);
+    const assigned=active.filter(p=>state.teams[state.teamAssignments[p.id]]);
+    const eligibleFamilies=teams.filter(([id,t])=>t.members.length);
+    const canStart=eligibleFamilies.length>=2 && assigned.length>=2;
+    const available=active.filter(p=>!state.teams[state.teamAssignments[p.id]]);
+    const options=(current='')=>`<option value="">Unassigned</option>${teams.map(([id,t])=>`<option value="${id}" ${current===id?'selected':''}>${esc(t.name)}</option>`).join('')}`;
+    const bucket=(id,t)=>`<section class="family-setup-bucket">
+      <label class="small-muted">FAMILY NAME <input class="family-name-input" data-family-name="${id}" maxlength="38" value="${esc(t.name)}"></label>
+      <div class="family-bucket-count">${t.members.length} PLAYER${t.members.length===1?'':'S'}</div>
+      ${active.filter(p=>state.teamAssignments[p.id]===id).map(p=>`<div class="family-member"><strong>${esc(p.name)}</strong><select class="family-move" data-family-assign="${esc(p.id)}" aria-label="Move ${esc(p.name)}">${options(id)}</select></div>`).join('') || '<div class="small-muted">No players assigned yet</div>'}
+    </section>`;
+    return `<div class="setup-wrap"><section class="setup-card">
+      <div class="setup-head"><div><h1>FAMILY SHOWDOWN SETUP</h1><p>Create your families and assign players. Each family needs at least one player.</p></div><div class="setup-count">${assigned.length} ASSIGNED</div></div>
+      <div class="setup-body">
+        <div class="family-number"><label for="familyCount"><strong>NUMBER OF FAMILIES</strong></label><input type="number" id="familyCount" min="2" step="1" value="${state.teamCount}" style="width:90px"><button class="secondary" id="applyFamilyCount">APPLY</button></div>
+        <h3>UNASSIGNED PLAYERS (${available.length})</h3>
+        <div class="family-unassigned">${available.map(p=>`<div class="family-member"><strong>${esc(p.name)}</strong><select class="family-move" data-family-assign="${esc(p.id)}" aria-label="Assign ${esc(p.name)}">${options()}</select></div>`).join('') || '<div class="small-muted">Everyone is assigned!</div>'}</div>
+        <h3>FAMILIES</h3><div class="family-buckets">${teams.map(([id,t])=>bucket(id,t)).join('')}</div>
+        <div class="small-muted" style="margin-top:12px">${familyRoster.filter(p=>!p.playing).length} sitting out · A player can be moved by selecting another family.</div>
+        ${rosterError?`<div class="demo-note">ROSTER ERROR: ${esc(rosterError)}</div>`:''}
+      </div>
+      <div class="setup-footer"><span class="small-muted">At least 2 families with players are needed. Players join using the QR code on the homepage.</span><button class="primary" id="startFromSetup" ${canStart?'':'disabled'}>START SHOWDOWN →</button></div>
+    </section></div>`;
+  }
+  function setFamilyCount(n){
+    if(!Number.isInteger(n)||n<2||n>100){alert('Enter 2 to 100 families.');return;}
+    if(n<state.teamCount){
+      const toRemove=Object.keys(state.teams).filter(k=>Number(k.replace('family',''))>n);
+      if(toRemove.some(k=>state.teams[k]?.members?.length) && !confirm('Players in removed families will become unassigned. Continue?'))return;
+      for(const k of toRemove){delete state.teams[k];}
+      for(const [player,k] of Object.entries(state.teamAssignments))if(!state.teams[k])delete state.teamAssignments[player];
+    }else for(let i=state.teamCount+1;i<=n;i++)state.teams['family'+i]={name:'FAMILY '+i,score:0,members:[]};
+    state.teamCount=n;applyRosterToSetup();
+  }
+  function setFamilyAssignment(playerId,teamId){
+    if(!familyRoster.some(p=>p.id===playerId)|| (teamId&&!state.teams[teamId]))return;
+    if(teamId)state.teamAssignments[playerId]=teamId;else delete state.teamAssignments[playerId];
+    applyRosterToSetup();
+  }
+  function commitFamilyNames(){
+    document.querySelectorAll('[data-family-name]').forEach(el=>{
+      const team=state.teams[el.dataset.familyName];
+      if(team)team.name=el.value.trim().slice(0,38)||team.name;
+    });
+  }
   function showdownPlayersHtml(){ return playersHtml(); }
   function displayUrl(){ return location.origin+location.pathname.replace(/[^/]*$/,'')+'tv.html'; }
 
   function rulesForMode(){
     if(state.mode==='showdown') return [
-      ['NEXT GEN VS OLD SCHOOL.','Work with your team before giving the final answer.'],
+      ['FAMILIES FACE OFF.','Discuss with your team before your final answer.'],
       ['THE POINTS GO UP.','Questions are worth 1, then 2, then 3, then 4 points.'],
       ['A MISS CAN BECOME A STEAL.','The other team may get one shot at the points.'],
       ['EXPECT A FEW SURPRISES.','Bonus Vault, Rapid Fire, and maybe Ω Omega.']
@@ -1119,7 +1143,7 @@
     if(!q) return `<div class="setup-wrap"><div class="modal"><h2>No question loaded.</h2></div></div>`;
     const points=currentPoints();
     const teamTurn=state.mode==='showdown'
-      ? `<div class="turn-banner">${state.stealTeam ? `STEAL CHANCE — ${state.teams[state.stealTeam].name} ANSWERS` : `${state.teams[state.activeTeam].name} ANSWERS FIRST`}</div>`
+      ? `<div class="turn-banner">${state.activeTeam ? `${esc(state.teams[state.activeTeam]?.name||'FAMILY')} IS ANSWERING` : 'WAITING FOR A FAMILY TO BUZZ'}</div>`
       : '';
     const revealLocked = state.mode==='showdown' && !state.resolved;
 
@@ -1164,7 +1188,7 @@
           <button class="secondary" id="undoBtn" ${history.length?'':'disabled'}>↶ UNDO</button>
           <button class="secondary" id="showScore">${state.tvOverride==='scoreboard'?'← RETURN TO QUESTION':'▤ SHOW SCORE'}</button>
           <button class="secondary" id="pauseTv">${state.tvOverride==='pause'?'▶ RESUME TV':'Ⅱ PAUSE TV'}</button>
-          <button class="secondary" id="specialsBtn">★ SPECIALS</button>
+          ${state.mode==='showdown'?'':'<button class="secondary" id="specialsBtn">★ SPECIALS</button>'}
         </div>
       </section>
 
@@ -1205,52 +1229,23 @@
   }
 
   function showdownControlHtml(){
-    const pts=currentPoints();
-    const steal=state.stealTeam;
-    const wrongActive=state.resultOverlay?.kind==='wrong';
-    const readyForNext=state.resolved && state.revealed;
-
-    return `<aside class="score-control">
-      <div class="score-title">TEAM SCORE</div>
-
-      <div class="team-score-card ${state.resolution.startsWith('NEXT GEN +')?'winner':''}">
-        <span class="tname">NEXT GEN</span><span class="tscore">${state.teams.nextgen.score}</span>
-      </div>
-
-      <div class="team-score-card old ${state.resolution.startsWith('OLD SCHOOL +')?'winner':''}">
-        <span class="tname">OLD SCHOOL</span><span class="tscore">${state.teams.oldschool.score}</span>
-      </div>
-
-      <div class="action-stack">
-        ${wrongActive?`<div class="host-wrong-confirm">✕ WRONG SENT TO TV</div>`:''}
-        ${state.resolved ? `
-          <div style="text-align:center;color:#a9e8bd;font-size:10px;font-weight:1000">${state.revealed?'✓ ANSWER REVEALED':'RESULT RECORDED'}</div>
-          <div class="small-muted" style="text-align:center">${state.revealed?'Answer shown first, then score/pass result.':'Result recorded.'}</div>
-        ` : !steal ? `
-          <div style="text-align:center;color:#9bded9;font-size:10px;font-weight:1000">${state.teams[state.activeTeam].name} ANSWERS FIRST</div>
-          <button class="teal-btn" data-award-team="${state.activeTeam}">${state.teams[state.activeTeam].name} +${pts}</button>
-          <button class="wrong-btn" id="offerSteal">✕ ${state.teams[state.activeTeam].name} WRONG → STEAL</button>
-          <button class="secondary" id="passQ">PASS · NOBODY KNOWS</button>
-        ` : `
-          <div style="text-align:center;color:#ffaf78;font-size:10px;font-weight:1000">STEAL CHANCE — ${state.teams[steal].name}</div>
-          <button class="primary" data-award-team="${steal}">${state.teams[steal].name} STEAL +${pts}</button>
-          <button class="wrong-btn" id="stealMiss">✕ STEAL MISSED</button>
-        `}
-      </div>
-
-      <div class="resolution ${state.resolved?'done':''}">${esc(state.resolution||'WAITING FOR AN ANSWER')}</div>
-
-      <button class="primary next-button" id="nextQ" ${readyForNext?'':'disabled'}>NEXT QUESTION →</button>
-      <div class="gate">
-        ${readyForNext
-          ? 'Question complete — ready for Next.'
-          : steal
-            ? 'Let the stealing team answer. The TV still cannot see the answer.'
-            : 'Award points or Pass. Wrong sends the question to the other generation for a steal.'}
-      </div>
+    const ready=state.resolved && state.revealed;
+    const available=Object.entries(state.teams).filter(([id,t])=>t.members.length&&!state.attemptedTeams.includes(id));
+    return `<aside class="score-control"><div class="score-title">FAMILY SCORE</div>
+      <div class="team-standing-list">${Object.entries(state.teams).sort((a,b)=>b[1].score-a[1].score).map(([id,t])=>`<div class="team-score-card"><span class="tname">${esc(t.name)}</span><span class="tscore">${t.score}</span></div>`).join('')}</div>
+      ${state.resolved?'<div class="small-muted" style="text-align:center">Question complete.</div>':state.activeTeam?`
+        <div class="small-muted" style="text-align:center">${esc(state.teams[state.activeTeam].name)} is answering</div>
+        <button class="teal-btn" data-award-team="${state.activeTeam}">✓ SHOW ANSWER ON TV · +1</button>
+        <button class="wrong-btn" id="wrongFamily">✕ WRONG · −1 / NEXT FAMILY</button>
+      `:`<div class="small-muted" style="text-align:center">Which family buzzed? Select them below. Phone buzz order will be integrated later.</div>
+        ${available.map(([id,t])=>`<button class="secondary" style="width:100%;margin:3px 0" data-claim-family="${id}">${esc(t.name)} BUZZED</button>`).join('')||'<div class="small-muted">No families remain.</div>'}
+      `}
+      <button class="secondary" id="passQ" ${state.resolved?'disabled':''}>PASS · NOBODY KNOWS</button>
+      <div class="resolution ${state.resolved?'done':''}">${esc(state.resolution||'WAITING FOR FIRST BUZZ')}</div>
+      <button class="primary next-button" id="nextQ" ${ready?'':'disabled'}>NEXT QUESTION →</button>
+      <div class="gate">${ready?'Question complete.':'One answer attempt per family, +1 correct, −1 wrong. 30-second automated timer comes with buzzer integration.'}</div>
     </aside>`;
   }
-
   function specialHostHtml(){
     const s=state.special;
     if(!s) return questionHostHtml();
@@ -1700,15 +1695,14 @@
   }
 
   function finalHostHtml(){
-    const winner=state.mode==='showdown'
-      ? (state.teams.nextgen.score===state.teams.oldschool.score?'TIE GAME':(state.teams.nextgen.score>state.teams.oldschool.score?'NEXT GEN':'OLD SCHOOL'))
-      : (sortedPlayers()[0]?.name || 'WINNER');
+    const standings=Object.values(state.teams).sort((a,b)=>b.score-a.score);
+    const top=standings[0];const tied=standings.length>1&&top?.score===standings[1]?.score;
+    const winner=state.mode==='showdown'?(tied?'TIE GAME':(top?.name||'FAMILY')+' WINS!'):(sortedPlayers()[0]?.name||'WINNER');
     return `<div class="setup-wrap"><section class="instructions-host"><h1>GAME COMPLETE</h1>
       <div style="text-align:center;font-size:48px;color:var(--orange);font-weight:1000">${esc(winner)}</div>
-      <div class="center-actions">${state.mode==='showdown'?`<button class="secondary" id="omegaFromFinal">Ω OMEGA</button>`:''}<button class="primary" id="newGame">NEW GAME</button><button class="secondary" id="previewFinal">TV PREVIEW</button></div>
+      <div class="center-actions"><button class="primary" id="newGame">NEW GAME</button><button class="secondary" id="previewFinal">TV PREVIEW</button></div>
     </section></div>`;
   }
-
   function bindHost(){
     document.getElementById('homeBtn')?.addEventListener('click',async()=>{
       const active=['question','special','final'].includes(state.phase);
@@ -1779,7 +1773,10 @@
     document.querySelectorAll('[data-remove-player]').forEach(b=>b.addEventListener('click',async()=>{state.players=state.players.filter(p=>p.id!==b.dataset.removePlayer);await sync();}));
     document.querySelectorAll('[data-add-team]').forEach(b=>b.addEventListener('click',()=>addTeamMember(b.dataset.addTeam)));
     document.querySelectorAll('[data-remove-team]').forEach(b=>b.addEventListener('click',async()=>{state.teams[b.dataset.removeTeam].members.splice(Number(b.dataset.index),1);await sync();}));
-    document.getElementById('startFromSetup')?.addEventListener('click',startGame);
+    document.getElementById('applyFamilyCount')?.addEventListener('click',()=>{commitFamilyNames();setFamilyCount(Number(document.getElementById('familyCount').value));});
+    document.querySelectorAll('[data-family-assign]').forEach(el=>el.addEventListener('change',()=>{commitFamilyNames();setFamilyAssignment(el.dataset.familyAssign,el.value);}));
+    document.querySelectorAll('[data-family-name]').forEach(el=>el.addEventListener('change',()=>{commitFamilyNames();applyRosterToSetup();}));
+    document.getElementById('startFromSetup')?.addEventListener('click',()=>{if(state.mode==='showdown')commitFamilyNames();startGame();});
 
     document.getElementById('hint1')?.addEventListener('click',()=>useHint(1));
     document.getElementById('hint2')?.addEventListener('click',()=>useHint(2));
@@ -1792,8 +1789,8 @@
     document.getElementById('wrongGuess')?.addEventListener('click',wrongGuess);
     document.querySelectorAll('[data-award-player]').forEach(b=>b.addEventListener('click',()=>awardIndividual(b.dataset.awardPlayer)));
     document.querySelectorAll('[data-award-team]').forEach(b=>b.addEventListener('click',()=>awardTeam(b.dataset.awardTeam)));
-    document.getElementById('offerSteal')?.addEventListener('click',offerSteal);
-    document.getElementById('stealMiss')?.addEventListener('click',stealMissed);
+    document.querySelectorAll('[data-claim-family]').forEach(b=>b.addEventListener('click',()=>claimFamily(b.dataset.claimFamily)));
+    document.getElementById('wrongFamily')?.addEventListener('click',wrongFamily);
     document.getElementById('passQ')?.addEventListener('click',passQuestion);
     document.getElementById('nextQ')?.addEventListener('click',nextQuestion);
 
@@ -1982,7 +1979,7 @@
   }
   function instructionsTVHtml(s){
     const rules = s.mode==='showdown' ? [
-      ['NEXT GEN VS OLD SCHOOL.','Work with your team before giving the final answer.'],
+      ['FAMILIES FACE OFF.','Discuss with your team before your final answer.'],
       ['THE POINTS GO UP.','Questions are worth 1, then 2, then 3, then 4 points.'],
       ['A MISS CAN BECOME A STEAL.','The other team may get one shot at the points.'],
       ['EXPECT A FEW SURPRISES.','Bonus Vault, Rapid Fire, and maybe Ω Omega.']
@@ -1993,16 +1990,9 @@
   
   function tvScorePanel(s){
     if(s.mode==='showdown'){
-      return `<aside class="tv-score-panel showdown">
-        <div class="tv-score-title">CURRENT SCORE</div>
-        <div class="tv-team-card">
-          <div class="tv-team-rank teal">1</div>
-          <div class="tv-team-copy"><div class="name">${s.teams.nextgen.name}</div><div class="score">${s.teams.nextgen.score}</div></div>
-        </div>
-        <div class="tv-team-card old">
-          <div class="tv-team-rank orange">2</div>
-          <div class="tv-team-copy"><div class="name">${s.teams.oldschool.name}</div><div class="score">${s.teams.oldschool.score}</div></div>
-        </div>
+      const ranked=Object.values(s.teams||{}).sort((a,b)=>b.score-a.score);
+      return `<aside class="tv-score-panel showdown"><div class="tv-score-title">FAMILY SCORE</div>
+        ${ranked.map((t,i)=>`<div class="tv-team-card"><div class="tv-team-rank ${i%2?'orange':'teal'}">${i+1}</div><div class="tv-team-copy"><div class="name">${esc(t.name)}</div><div class="score">${t.score}</div></div></div>`).join('')}
       </aside>`;
     }
     const ranked=[...s.players].sort((a,b)=>b.score-a.score || a.name.localeCompare(b.name));
@@ -2021,8 +2011,8 @@
 
   function questionTVHtml(s){
     const q=s.currentQuestion;
-    const pts=s.mode==='showdown'?(q?.points||currentPoints()):1;
-    const turn=s.mode==='showdown'?`<div class="turn-banner">${s.stealTeam ? `STEAL CHANCE — ${s.teams[s.stealTeam].name} CAN ANSWER` : `${s.teams[s.activeTeam].name} ANSWERS FIRST`}</div>`:'';
+    const pts=1;
+    const turn=s.mode==='showdown'?`<div class="turn-banner">${s.activeTeam ? `${esc(s.teams[s.activeTeam]?.name||'FAMILY')} IS ANSWERING` : 'WAITING FOR A FAMILY TO BUZZ'}</div>`:'';
     return `<div class="tv-pad">${headerTV()}<main class="tv-main-grid"><section class="tv-card"><div class="tv-qtop"><div class="tv-qcount">QUESTION ${s.questionIndex+1} OF ${s.questionOrder.length}</div><div class="tv-qcat">${esc(q?.category||'')}</div><div class="tv-points">${pts} POINT${pts===1?'':'S'}</div></div><div class="tv-qbody">${turn}<div class="tv-question">${esc(q?.question||'')}</div>
       ${s.hintsUsed.includes(1)?`<div class="tv-hint"><div class="label">HINT 1</div><div class="copy">${esc(q.hint1)}</div></div>`:''}
       ${s.hintsUsed.includes(2)?`<div class="tv-hint"><div class="label">HINT 2</div><div class="copy">${esc(q.hint2||'')}</div></div>`:''}
@@ -2032,7 +2022,8 @@
 
   function fullScoreTVHtml(s){
     if(s.mode==='showdown'){
-      return `<div class="tv-takeover"><div class="stripes"><span class="s1"></span><span class="s2"></span><span class="s3"></span></div><div class="takeover-card"><div class="takeover-title">CURRENT SCORE</div><div class="final-scores"><div class="final-team"><b>NEXT GEN</b><strong>${s.teams.nextgen.score}</strong></div><div class="final-team old"><b>OLD SCHOOL</b><strong>${s.teams.oldschool.score}</strong></div></div></div></div>`;
+      const teams=Object.values(s.teams||{}).sort((a,b)=>b.score-a.score);
+      return `<div class="tv-takeover"><div class="stripes"><span class="s1"></span><span class="s2"></span><span class="s3"></span></div><div class="takeover-card"><div class="takeover-title">CURRENT SCORE</div><div class="final-scores">${teams.map(t=>`<div class="final-team"><b>${esc(t.name)}</b><strong>${t.score}</strong></div>`).join('')}</div></div></div>`;
     }
     const p=[...s.players].sort((a,b)=>b.score-a.score);
     return `<div class="scoreboard-full">${headerTV()}<div><div class="scoreboard-title">CURRENT STANDINGS</div><div class="standings">${p.map((x,i)=>`<div class="standing-row"><span class="standing-rank">${i+1}</span><span>${esc(x.name)}</span><span class="standing-score">${x.score}</span></div>`).join('')}</div></div></div>`;
@@ -2243,9 +2234,10 @@
 
   function finalTVHtml(s){
     if(s.mode==='showdown'){
-      const a=s.teams.nextgen.score,b=s.teams.oldschool.score;
-      const winner=a===b?'TIE GAME':a>b?'NEXT GEN WINS!':'OLD SCHOOL WINS!';
-      return `<div class="tv-takeover"><div class="stripes"><span class="s1"></span><span class="s2"></span><span class="s3"></span></div><div class="takeover-card"><img src="assets/compact_logo.png" class="logo"><div class="takeover-sub">FINAL SCORE</div><div class="final-scores"><div class="final-team"><b>NEXT GEN</b><strong>${a}</strong></div><div class="final-team old"><b>OLD SCHOOL</b><strong>${b}</strong></div></div><div class="takeover-title" style="margin-top:18px;font-size:55px">${winner}</div><div class="takeover-note">GREAT GAME, FAMILY!</div></div></div>`;
+      const teams=Object.values(s.teams||{}).sort((a,b)=>b.score-a.score);
+      const tied=teams.length>1&&teams[0].score===teams[1].score;
+      const winner=tied?'TIE GAME':`${teams[0]?.name||'FAMILY'} WINS!`;
+      return `<div class="tv-takeover"><div class="stripes"><span class="s1"></span><span class="s2"></span><span class="s3"></span></div><div class="takeover-card"><img src="assets/compact_logo.png" class="logo"><div class="takeover-sub">FINAL SCORE</div><div class="final-scores">${teams.map(t=>`<div class="final-team"><b>${esc(t.name)}</b><strong>${t.score}</strong></div>`).join('')}</div><div class="takeover-title" style="margin-top:18px;font-size:55px">${esc(winner)}</div><div class="takeover-note">GREAT GAME, FAMILY!</div></div></div>`;
     }
     const p=[...s.players].sort((a,b)=>b.score-a.score);
     const w=p[0]||{name:'WINNER',score:0};
@@ -2292,8 +2284,6 @@
       <div class="setup-body">
         <div class="small-muted">YOUR NAME</div>
         <input id="registerName" maxlength="18" value="${esc(playerDraftName)}" placeholder="Enter your name" class="player-input">
-        <div class="small-muted" style="margin-top:15px">YOUR GENERATION</div>
-        <select id="registerTeam" class="player-input"><option value="nextgen" ${playerDraftTeam==='nextgen'?'selected':''}>NEXT GEN</option><option value="oldschool" ${playerDraftTeam==='oldschool'?'selected':''}>OLD SCHOOL</option></select>
         <div class="player-join-status" id="playerJoinStatus">${myRosterEntry?(playing?'✓ YOU ARE PLAYING':'YOU ARE SITTING OUT'):'NOT JOINED YET'}</div>
         <div class="player-join-buttons"><button id="registerPlaying" class="primary">SAVE & PLAY</button><button id="registerSitting" class="secondary">SIT OUT</button></div>
         ${takeoverName?`<button id="takeoverMyName" class="teal-btn" style="margin-top:10px">THIS IS ME — TAKE OVER THIS NAME</button>`:''}
@@ -2304,10 +2294,6 @@
       playerDraftName=e.target.value;
       playerDirty=true;
       takeoverName='';
-    });
-    document.getElementById('registerTeam').addEventListener('change',e=>{
-      playerDraftTeam=e.target.value;
-      playerDirty=true;
     });
     document.getElementById('registerPlaying').onclick=()=>submitPlayerRegistration(true,false);
     document.getElementById('registerSitting').onclick=()=>submitPlayerRegistration(false,false);
