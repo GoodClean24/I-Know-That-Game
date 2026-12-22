@@ -1390,3 +1390,25 @@ body.ikt-phone-buzzer-visible #phoneBuzzButton{min-height:135px}}
   .host-header .brand{grid-row:1;grid-column:1;justify-self:start}
   .host-header .right-status{grid-row:1;grid-column:2}
 }
+
+
+/* V20: increase line spacing for multi-line questions without crowding the TV. */
+.tv-question-layout .tv-question{
+  line-height:1.18;
+  text-wrap:balance;
+}
+/* Center the point-value badge above the question rather than at its right edge. */
+.tv-question-layout .tv-qtop{
+  grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+}
+.tv-question-layout .tv-qcat{grid-column:1;grid-row:1;text-align:left;}
+.tv-question-layout .tv-points{grid-column:2;grid-row:1;justify-self:center;}
+/* Winning/next-player announcement stays visually centered above the question. */
+.tv-question-layout .buzzer-winner-announcement{
+  justify-self:center;
+  text-align:center;
+  max-width:96%;
+}
+@media(max-height:650px){
+  .tv-question-layout .tv-question{line-height:1.14;}
+}

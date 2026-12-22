@@ -351,7 +351,7 @@
     state.triviaTimerStage='answer';
     state.triviaTurnDurationSeconds=Number(state.triviaTimerSeconds||15);
     state.triviaIntroDeadlineMs=null;
-    state.answerStartsAtMs=queued?null:Date.now()+3000;
+    state.answerStartsAtMs=Date.now()+3000;
     state.triviaAnswerDeadlineMs=(state.answerStartsAtMs||Date.now())+state.triviaTurnDurationSeconds*1000;
     state.triviaTimerRemainingMs=null;
     state.resolution=state.players.find(p=>p.id===id).name+' BUZZED';
@@ -735,7 +735,7 @@
     if(state.mode!=='showdown'||state.resolved||state.activeTeam||!state.teams[team]||state.attemptedTeams.includes(team)||!state.teams[team].members.length)return;
     snapshotForUndo();
     state.activeTeam=team;
-    state.answerStartsAtMs=queued?null:Date.now()+3000;
+    state.answerStartsAtMs=Date.now()+3000;
     state.familyTimerDeadlineMs=(state.answerStartsAtMs||Date.now())+Number(state.familyTimerSeconds||30)*1000;
     state.familyTimerRemainingMs=null;
     state.resultOverlay=null;state.resolution=playerName ? `${playerName} BUZZED FOR ${state.teams[team].name}` : state.teams[team].name+' ANSWERING';await sync();
@@ -2565,7 +2565,7 @@
     const anyAnswering=!!(s.mode==='showdown'?s.activeTeam:s.activePlayer);
     const who=s.mode==='showdown'?`${esc(winnerName||familyName||'FAMILY')}${winnerName&&familyName?` · ${esc(familyName)}`:''}`:esc((s.players||[]).find(p=>p.id===s.activePlayer)?.name||winnerName||'PLAYER');
     const turn=!s.resolved&&anyAnswering?(announcing
-      ? `<div class="turn-banner buzzer-winner-announcement">${who} BUZZED FIRST</div>`
+      ? `<div class="turn-banner buzzer-winner-announcement">${who} ${((s.attemptedPlayers||[]).length+(s.attemptedTeams||[]).length)>0?'YOUR TURN':'BUZZED FIRST'}</div>`
       : `<div class="family-clock tv-family-clock tv-answer-clock"><span>${s.mode==='showdown'?'FAMILY DISCUSSION':'ANSWER TIME'}</span><strong ${s.mode==='showdown'?'data-family-countdown':'data-trivia-countdown'}>${s.mode==='showdown'?familySeconds(s):triviaSeconds(s)}s</strong></div>`):'';
     return `<div class="tv-pad tv-question-layout">${headerTV()}<main class="tv-main-grid"><section class="tv-card"><div class="tv-qtop"><div class="tv-qcat">${esc(q?.category||'')}</div><div class="tv-points">1 POINT</div></div><div class="tv-qbody">${turn}<div class="tv-question">${esc(q?.question||'')}</div>
       ${s.hintsUsed.includes(1)?`<div class="tv-hint"><div class="label">HINT 1</div><div class="copy">${esc(q.hint1)}</div></div>`:''}
