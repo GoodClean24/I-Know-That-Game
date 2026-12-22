@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const BUILD = '3.1.1-staging-families-v5';
+  const BUILD = '3.1.1-staging-families-v6';
   const Q = window.IKT_QUESTIONS;
   const FIREBASE_CONFIG = window.IKT_FIREBASE_CONFIG || {};
   const params = new URLSearchParams(location.search);
@@ -221,6 +221,7 @@
 
   let state = initialState();
   let familyRoster = [];
+  let familyEditDraft = null; // Local only until SAVE; live TV/game phase does not change.
   let rosterUnsubscribe = null;
   let rosterError = '';
   let registrationUnsubscribe = null;
@@ -318,6 +319,7 @@
   function setMode(mode){
     if(!bootCheckResolved&&!allowUncheckedStart)return;
     state = initialState();
+    familyEditDraft=null;
     history=[];
     state.code=GAME_CODE;
     state.mode=mode;
@@ -915,6 +917,7 @@
   }
 
   function hostPhaseHtml(){
+    if(familyEditDraft) return editFamiliesHtml();
     if(hostBootPending) return `<div class="setup-wrap"><div class="modal"><h2>CHECKING FOR SAVED GAME…</h2><p>Please keep this page open.</p></div></div>`;
     if(startupDecision) return resumeChoiceHtml();
     switch(state.phase){
@@ -1112,6 +1115,87 @@
       if(team)team.name=el.value.trim().slice(0,38)||team.name;
     });
   }
+  // Editing the teams is an overlay-like Host-only screen: the current game phase,
+  // question, scores, attempts, and TV state remain untouched until SAVE.
+  function beginFamilyEdit(){
+    if(state.mode!=='showdown'||!['question','special'].includes(state.phase))return;
+    familyEditDraft={
+      teams:deepClone(state.teams),
+      count:Number(state.teamCount)||Object.keys(state.teams).length,
+      assignments:deepClone(state.teamAssignments)
+    };
+    renderHost();
+  }
+  function editFamiliesHtml(){
+    const d=familyEditDraft;
+    const active=familyRoster.filter(p=>p.playing);
+    const teams=Object.entries(d.teams);
+    const unassigned=active.filter(p=>!d.teams[d.assignments[p.id]]);
+    const options=(current='')=>`<option value="">Unassigned</option>${teams.map(([id,t])=>`<option value="${id}" ${current===id?'selected':''}>${esc(t.name)}</option>`).join('')}`;
+    const rows=(items)=>items.map(p=>`<div class="family-member"><strong>${esc(p.name)}</strong><select class="family-move" data-edit-assign="${esc(p.id)}" aria-label="Move ${esc(p.name)}">${options(d.assignments[p.id]||'')}</select></div>`).join('')||'<div class="small-muted">No players</div>';
+    return `<div class="setup-wrap"><section class="setup-card">
+      <div class="setup-head"><div><h1>EDIT FAMILIES</h1><p>Update teams without restarting. Current scores and question will be preserved.</p></div><div class="setup-count">GAME PAUSED ON HOST</div></div>
+      <div class="setup-body">
+        <div class="family-number"><label for="editFamilyCount"><strong>NUMBER OF FAMILIES</strong></label><input type="number" id="editFamilyCount" min="2" max="100" step="1" value="${d.count}" style="width:90px"><button class="secondary" id="editApplyFamilyCount">APPLY</button></div>
+        <h3>UNASSIGNED PLAYERS (${unassigned.length})</h3><div class="family-unassigned">${rows(unassigned)}</div>
+        <h3>FAMILIES</h3><div class="family-buckets">${teams.map(([id,t])=>`<section class="family-setup-bucket">
+          <label class="small-muted">FAMILY NAME <input class="family-name-input" data-edit-family-name="${id}" maxlength="38" value="${esc(t.name)}"></label>
+          <div class="family-bucket-count">${active.filter(p=>d.assignments[p.id]===id).length} PLAYERS · SCORE ${state.teams[id]?.score??0}</div>
+          ${rows(active.filter(p=>d.assignments[p.id]===id))}
+        </section>`).join('')}</div>
+        <p class="small-muted">New players can register while this screen is open. They will appear here when you refresh the editor.</p>
+      </div>
+      <div class="setup-footer"><button class="secondary" id="cancelFamilyEdit">CANCEL</button><button class="primary" id="saveFamilyEdit">SAVE & RETURN TO QUESTION →</button></div>
+    </section></div>`;
+  }
+  function captureEditNames(){
+    if(!familyEditDraft)return;
+    document.querySelectorAll('[data-edit-family-name]').forEach(el=>{
+      const t=familyEditDraft.teams[el.dataset.editFamilyName];
+      if(t)t.name=el.value.trim().slice(0,38)||t.name;
+    });
+  }
+  function changeEditCount(n){
+    const d=familyEditDraft;if(!d)return;
+    if(!Number.isInteger(n)||n<2||n>100){alert('Enter 2 to 100 families.');return;}
+    if(n<d.count){
+      const removed=Object.keys(d.teams).filter(k=>Number(k.slice(6))>n);
+      const scored=removed.filter(k=>(state.teams[k]?.score||0)!==0);
+      if(scored.length){alert('Cannot remove a family with a score. Keep that family to preserve all scores.');return;}
+      if(removed.some(k=>Object.values(d.assignments).includes(k))&&!confirm('Players in removed families will become unassigned. Continue?'))return;
+      for(const k of removed)delete d.teams[k];
+      for(const [pid,k] of Object.entries(d.assignments))if(!d.teams[k])delete d.assignments[pid];
+    }else for(let i=d.count+1;i<=n;i++)d.teams['family'+i]={name:'FAMILY '+i,score:0,members:[]};
+    d.count=n;renderHost();
+  }
+  async function saveFamilyEdit(){
+    if(!familyEditDraft)return;
+    captureEditNames();
+    const d=familyEditDraft;
+    const active=familyRoster.filter(p=>p.playing);
+    const populated=Object.keys(d.teams).filter(id=>active.some(p=>d.assignments[p.id]===id));
+    if(populated.length<2){alert('At least two families must have active players.');return;}
+    // Any team currently answering must remain in the game and have players.
+    if(state.activeTeam && !populated.includes(state.activeTeam)){
+      alert('The family currently answering needs at least one player. Finish its turn first.');return;
+    }
+    for(const [id,t] of Object.entries(state.teams)){
+      if(!d.teams[id] && (t.score!==0||state.attemptedTeams.includes(id)||state.activeTeam===id)){
+        alert('Cannot remove a family that has scored or attempted this question.');return;
+      }
+    }
+    snapshotForUndo();
+    for(const [id,t] of Object.entries(d.teams)){
+      t.score=state.teams[id]?.score??0;
+      t.members=active.filter(p=>d.assignments[p.id]===id).map(p=>p.name);
+    }
+    state.teams=d.teams;
+    state.teamAssignments=d.assignments;
+    state.teamCount=d.count;
+    familyEditDraft=null;
+    await sync();
+  }
+
   function showdownPlayersHtml(){ return playersHtml(); }
   function displayUrl(){ return location.origin+location.pathname.replace(/[^/]*$/,'')+'tv.html'; }
 
@@ -1188,7 +1272,7 @@
           <button class="secondary" id="undoBtn" ${history.length?'':'disabled'}>↶ UNDO</button>
           <button class="secondary" id="showScore">${state.tvOverride==='scoreboard'?'← RETURN TO QUESTION':'▤ SHOW SCORE'}</button>
           <button class="secondary" id="pauseTv">${state.tvOverride==='pause'?'▶ RESUME TV':'Ⅱ PAUSE TV'}</button>
-          ${state.mode==='showdown'?'':'<button class="secondary" id="specialsBtn">★ SPECIALS</button>'}
+          ${state.mode==='showdown'?'<button class="secondary" id="editFamiliesBtn">✎ EDIT FAMILIES</button>':'<button class="secondary" id="specialsBtn">★ SPECIALS</button>'}
         </div>
       </section>
 
@@ -1230,7 +1314,7 @@
 
   function showdownControlHtml(){
     const ready=state.resolved && state.revealed;
-    const available=Object.entries(state.teams).filter(([id,t])=>t.members.length&&!state.attemptedTeams.includes(id));
+    const allFamilies=Object.entries(state.teams);
     return `<aside class="score-control"><div class="score-title">FAMILY SCORE</div>
       <div class="team-standing-list">${Object.entries(state.teams).sort((a,b)=>b[1].score-a[1].score).map(([id,t])=>`<div class="team-score-card"><span class="tname">${esc(t.name)}</span><span class="tscore">${t.score}</span></div>`).join('')}</div>
       ${state.resolved?'<div class="small-muted" style="text-align:center">Question complete.</div>':state.activeTeam?`
@@ -1238,7 +1322,7 @@
         <button class="teal-btn" data-award-team="${state.activeTeam}">✓ SHOW ANSWER ON TV · +1</button>
         <button class="wrong-btn" id="wrongFamily">✕ WRONG · −1 / NEXT FAMILY</button>
       `:`<div class="small-muted" style="text-align:center">Which family buzzed? Select them below. Phone buzz order will be integrated later.</div>
-        ${available.map(([id,t])=>`<button class="secondary" style="width:100%;margin:3px 0" data-claim-family="${id}">${esc(t.name)} BUZZED</button>`).join('')||'<div class="small-muted">No families remain.</div>'}
+        ${allFamilies.map(([id,t])=>`<button class="secondary" style="width:100%;margin:3px 0" data-claim-family="${id}" ${(!t.members.length||state.attemptedTeams.includes(id))?'disabled':''}>${esc(t.name)} ${!t.members.length?'· NO PLAYERS':state.attemptedTeams.includes(id)?'· ALREADY ANSWERED':'BUZZED'}</button>`).join('')}
       `}
       <button class="secondary" id="passQ" ${state.resolved?'disabled':''}>PASS · NOBODY KNOWS</button>
       <div class="resolution ${state.resolved?'done':''}">${esc(state.resolution||'WAITING FOR FIRST BUZZ')}</div>
@@ -1704,7 +1788,19 @@
     </section></div>`;
   }
   function bindHost(){
+    document.getElementById('editFamiliesBtn')?.addEventListener('click',beginFamilyEdit);
+    document.getElementById('cancelFamilyEdit')?.addEventListener('click',()=>{familyEditDraft=null;renderHost();});
+    document.getElementById('saveFamilyEdit')?.addEventListener('click',saveFamilyEdit);
+    document.getElementById('editApplyFamilyCount')?.addEventListener('click',()=>{captureEditNames();changeEditCount(Number(document.getElementById('editFamilyCount').value));});
+    document.querySelectorAll('[data-edit-assign]').forEach(el=>el.addEventListener('change',()=>{
+      captureEditNames();if(!familyEditDraft)return;
+      if(el.value)familyEditDraft.assignments[el.dataset.editAssign]=el.value;
+      else delete familyEditDraft.assignments[el.dataset.editAssign];
+      renderHost();
+    }));
+    document.querySelectorAll('[data-edit-family-name]').forEach(el=>el.addEventListener('change',()=>{captureEditNames();renderHost();}));
     document.getElementById('homeBtn')?.addEventListener('click',async()=>{
+      if(familyEditDraft){alert('Save or cancel family edits before leaving.');return;}
       const active=['question','special','final'].includes(state.phase);
       if(active && Date.now()>homeConfirmUntil){
         homeConfirmUntil=Date.now()+4000;
