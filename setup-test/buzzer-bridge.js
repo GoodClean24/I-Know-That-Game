@@ -65,7 +65,16 @@
     }).map(([id])=>id);
   };
   function hostHtml(){
-    const s=h.getState?.(),ready=eligible();
+    const s=h.getState?.();
+    // Readiness is independent of question phase. In the lobby show connected,
+    // calibrated phones as READY before the game has begun.
+    const ready=Object.entries(h.players).filter(([id,phone])=>{
+      if(!phone?.online||!phone?.playing||!phone?.ready||phone?.paused)return false;
+      if(Date.now()-Number(phone.lastSeenAt||0)>200000)return false;
+      if(!Number.isFinite(phone.calibratedAt)||Date.now()-phone.calibratedAt>180000)return false;
+      if(s?.mode==='showdown')return !!s?.teamAssignments?.[id];
+      return (s?.players||[]).some(x=>x.id===id);
+    }).map(([id])=>id);
     const members=s?.mode==='showdown' ? (h.getRoster?.()||[]).filter(p=>p.playing) : (s?.players||[]);
     // Use the game's actual roster, not only phones already seen by RTDB.
     const roster=members.length?members:Object.entries(h.players).map(([id,p])=>({id,name:p.name||id}));
@@ -75,19 +84,32 @@
       const readyNow=ready.includes(person.id);
       const status=readyNow?'READY':online?'IDLE':'OFFLINE';
       const family=s?.mode==='showdown'?s?.teams?.[s?.teamAssignments?.[person.id]]?.name:'';
-      const position=(s?.buzzOrder||[]).findIndex(v=>v.playerId===person.id);
-      return `<div class="buzz-roster-person"><span><b>${esc(person.name)}</b>${family?`<small>${esc(family)}</small>`:''}</span><em class="buzz-status ${status.toLowerCase()}">${status}</em>${position>=0?`<strong class="buzz-rank">#${position+1}</strong>`:''}</div>`;
+      return `<div class="buzz-roster-person"><span><b>${esc(person.name)}</b>${family?`<small>${esc(family)}</small>`:''}</span><em class="buzz-status ${status.toLowerCase()}">${status}</em></div>`;
     }).join('');
     const order=s?.buzzOrder||h.order;
-    return `<div class="buzz-sidebar-content"><h3>PHONE PLAYERS</h3><div class="buzz-sidebar-summary">${ready.length} READY · ${Object.values(h.players).filter(v=>v.online&&v.playing).length} CONNECTED</div><div class="buzz-roster-list">${rows||'<div class="small-muted">Waiting for players…</div>'}</div><h3>BUZZ ORDER</h3><div class="buzz-order-list">${order.length?order.map((v,i)=>`<div><strong>${i+1}.</strong> ${esc(v.playerName||v.playerId)}${v.playerId===s?.activePlayer||v.playerId===s?.buzzerWinnerId?' ★':''}</div>`).join(''):'<div class="small-muted">Appears when players buzz.</div>'}</div><div class="buzz-sidebar-foot">${esc(h.error||h.status)}</div><button class="secondary" id="cancelPhoneBuzzers" ${h.round?'':'disabled'}>CANCEL ACTIVE BUZZER ROUND</button></div>`;
+    return `<div class="buzz-sidebar-content">
+      <section class="buzz-sidebar-order-section"><h3>BUZZ ORDER</h3>
+      <div class="buzz-order-list">${order.length?order.map((v,i)=>{
+        const familyId=s?.teamAssignments?.[v.playerId];
+        const active=s?.mode==='showdown'?s?.activeTeam===familyId && s?.buzzerWinnerId===v.playerId:s?.activePlayer===v.playerId;
+        const wrong=s?.mode==='showdown'?s?.attemptedTeams?.includes(familyId):s?.attemptedPlayers?.includes(v.playerId);
+        const family=s?.mode==='showdown'?s?.teams?.[familyId]?.name:'';
+        return `<div class="buzz-order-person ${wrong?'buzz-wrong':active?'buzz-active':''}"><b>${i+1}.</b><span>${esc(v.playerName||v.playerId)}${family?`<small>${esc(family)}</small>`:''}</span><em>${wrong?'WRONG':active?'ANSWERING':'WAITING'}</em></div>`;
+      }).join(''):'<div class="small-muted">Buzz order will appear here when the question starts.</div>'}</div>
+      <div class="buzz-sidebar-foot">${esc(h.error||h.status)}</div>
+      <button class="secondary" id="cancelPhoneBuzzers" ${h.round?'':'disabled'}>CANCEL ACTIVE BUZZER ROUND</button></section>
+      <section class="buzz-sidebar-players-section"><h3>PHONE PLAYERS</h3>
+      <div class="buzz-sidebar-summary">${ready.length} READY · ${Object.values(h.players).filter(v=>v.online&&v.playing).length} CONNECTED</div>
+      <div class="buzz-roster-list">${rows||'<div class="small-muted">Waiting for players…</div>'}</div></section>
+    </div>`;
   }
   async function startRound(){
     if(h.busy||h.round)return;
     const ids=eligible();if(!ids.length){h.error='Waiting for connected and calibrated phones. Manual selection remains available.';h.paint();return;}
     h.error='';h.status='OPENING BUZZERS…';h.order=[];h.busy=true;h.paint();const seq=++h.seq;
     try{
-      await B.calibrate('host-v14');
-      const made=await B.createRound('host-v14',ids);
+      await B.calibrate('host-v15');
+      const made=await B.createRound('host-v15',ids);
       if(seq!==h.seq)return;
       h.cancelWatch=B.watchRound(made.roundId,round=>{
         if(h.round||seq!==h.seq)return;

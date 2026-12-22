@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const BUILD = '3.1.1-staging-buzzer-v14';
+  const BUILD = '3.1.1-staging-buzzer-v15';
   const Q = window.IKT_QUESTIONS;
   const FIREBASE_CONFIG = window.IKT_FIREBASE_CONFIG || {};
   const params = new URLSearchParams(location.search);
@@ -352,6 +352,9 @@
     p.score-=1;
     state.attemptedPlayers.push(id);
     stopTriviaClock();
+    // Release the answering slot so the next adjudicated buzzer may answer.
+    state.activePlayer=null;
+    state.buzzerWinnerId=null;
     state.resolution=`${p.name.toUpperCase()} −1 · ${timedOut?'TIME UP':'WRONG'}`;
     addResultOverlay('✕',`${p.name.toUpperCase()} −1 · ${timedOut?'TIME UP':'WRONG'}`,'wrong');
     if(state.players.every(x=>state.attemptedPlayers.includes(x.id))){
@@ -387,7 +390,7 @@
     const displayState=VIEW==='tv'?tvState:state;
     if(displayState?.phase==='question'&&displayState.answerStartsAtMs&&Date.now()>=displayState.answerStartsAtMs){
       if(VIEW==='tv' && document.querySelector('.buzzer-winner-announcement'))app.innerHTML=tvHtml(displayState,false);
-      if(VIEW==='host' && document.querySelector('.buzzer-winner-announcement'))renderHost();
+      if(VIEW==='host' && tvPreviewOpen && document.querySelector('#tvPreviewBody .buzzer-winner-announcement'))renderTVPreview();
     }
     for(const el of document.querySelectorAll('[data-trivia-countdown]')){
       const current=VIEW==='tv'?tvState:state;
@@ -542,10 +545,20 @@
     if(state.mode==='showdown'){state.activeTeam=null;state.attemptedTeams=[];}
   }
 
+  async function enterGameLobby(){
+    if(state.phase!=='players')return;
+    applyRosterToSetup();
+    if(state.mode==='showdown'){
+      if(Object.values(state.teams).filter(t=>t.members.length).length<2)return;
+    }else if(state.players.length<1)return;
+    state.phase='lobby';
+    state.tvOverride='';
+    await sync();
+  }
+
   let startingGame=false;
   async function startGame(){
-    if(startingGame || state.phase!=='players') return;
-    applyRosterToSetup();
+    if(startingGame || state.phase!=='lobby') return;
     if(state.mode==='showdown'){
       if(Object.values(state.teams).filter(t=>t.members.length).length<2) return;
     }else if(state.players.length<1) return;
@@ -729,6 +742,7 @@
     state.teams[team].score-=1;
     state.attemptedTeams.push(team);
     state.activeTeam=null;
+    state.buzzerWinnerId=null;
     state.resolution=state.teams[team].name+(timedOut?' -1 · TIME UP':' -1 · NEXT FAMILY MAY ANSWER');
     addResultOverlay('✕',`${state.teams[team].name} -1 · ${timedOut?'TIME UP':'WRONG'}`,'wrong');
     if(Object.entries(state.teams).every(([k,t])=>!t.members.length||state.attemptedTeams.includes(k))){
@@ -1185,6 +1199,7 @@
     switch(state.phase){
       case 'home': return homeHtml();
       case 'players': return playersHtml();
+      case 'lobby': return gameLobbyHtml();
       case 'countdown': return `<div class="setup-wrap"><section class="instructions-host"><h1>GET READY TO PLAY!</h1><p style="text-align:center">The TV is counting down from 10. Phones are waiting for the first question.</p><div class="center-actions"><strong class="host-opening-timer" data-opening-countdown>${Math.max(0,Math.ceil((Number(state.gameStartAtMs||0)-Date.now())/1000))}</strong></div></section></div>`;
       case 'question': return questionHostHtml();
       case 'special': return specialHostHtml();
@@ -1303,6 +1318,22 @@
     </section></div>`;
   }
 
+  function gameLobbyHtml(){
+    const players=state.mode==='showdown' ? familyRoster.filter(p=>p.playing && state.teamAssignments[p.id] && state.teams[state.teamAssignments[p.id]]) : state.players;
+    return `<div class="game-lobby-layout">
+      <section class="lobby-panel">
+        <div class="lobby-logo"><img src="assets/compact_logo.png" alt="I KNOW THAT!"></div>
+        <h1>${state.mode==='showdown'?'FAMILY SHOWDOWN':'TRIVIA GAME'} · READY TO START?</h1>
+        <p>Check the phones on the left. The question will stay hidden on the Host and TV until you start.</p>
+        <div class="lobby-roster-note">${players.length} PLAYER${players.length===1?'':'S'} REGISTERED ${state.mode==='showdown'?'· '+Object.keys(state.teams).length+' FAMILIES':''}</div>
+        <button class="primary lobby-start" id="lobbyStart" data-action="start-game">▶ START GAME</button>
+        <div class="small-muted">The TV will count down from 10 once, then display Question 1. Phones unlock after the hidden 5-second reading period.</div>
+        <button class="secondary" id="lobbyBack">← EDIT ${state.mode==='showdown'?'FAMILIES':'PLAYERS'}</button>
+      </section>
+      <aside class="host-buzzer-sidebar lobby-buzzer-sidebar">${window.IKT_HOST_BUZZER?.hostHtml()||'Waiting for phones…'}</aside>
+    </div>`;
+  }
+
   function playersHtml(){
     if(state.mode==='showdown') return showdownSetupHtml();
     const eligible=rosterForMode();
@@ -1329,7 +1360,7 @@
         ${timerSettingHtml()}
         ${rosterError?`<div class="demo-note">ROSTER ERROR: ${esc(rosterError)}</div>`:''}
       </div>
-      <div class="setup-footer"><span class="small-muted">Only marked PLAYING names count. TV connects automatically.</span><button class="primary" id="startFromSetup" ${enough?'':'disabled'}>START GAME →</button></div>
+      <div class="setup-footer"><span class="small-muted">Only marked PLAYING names count. TV connects automatically.</span><button class="primary" id="startFromSetup" ${enough?'':'disabled'}>CONTINUE TO LOBBY →</button></div>
     </section></div>`;
   }
   function showdownSetupHtml(){
@@ -1356,7 +1387,7 @@
         <div class="small-muted" style="margin-top:12px">${familyRoster.filter(p=>!p.playing).length} sitting out · A player can be moved by selecting another family.</div>
         ${rosterError?`<div class="demo-note">ROSTER ERROR: ${esc(rosterError)}</div>`:''}
       </div>
-      <div class="setup-footer"><span class="small-muted">At least 2 families with players are needed. Players join using the QR code on the homepage.</span><button class="primary" id="startFromSetup" ${canStart?'':'disabled'}>START SHOWDOWN →</button></div>
+      <div class="setup-footer"><span class="small-muted">At least 2 families with players are needed. Players join using the QR code on the homepage.</span><button class="primary" id="startFromSetup" ${canStart?'':'disabled'}>CONTINUE TO LOBBY →</button></div>
     </section></div>`;
   }
   function setFamilyCount(n){
@@ -1553,42 +1584,49 @@
   function individualControlHtml(){
     const readyForNext=state.resolved && state.revealed;
     const answering=state.players.find(p=>p.id===state.activePlayer);
-    return `<aside class="score-control">
-      <div class="score-title">INDIVIDUAL SCORE</div>
+    return `<aside class="score-control score-control-pinned">
+      <div class="pinned-standing"><div class="score-title">INDIVIDUAL SCORE</div>
+      <div class="player-score-list">${sortedPlayers().map(p=>`<div class="pscore"><span>${esc(p.name)}</span><strong>${p.score}</strong></div>`).join('')}</div></div>
+      <div class="score-action-area">
       ${state.resolved?'<div class="small-muted" style="text-align:center">Question complete.</div>':answering?`
         <div class="small-muted" style="text-align:center">${esc(answering.name)} IS ANSWERING</div>
         <div class="family-clock"><span>ANSWER TIME</span><strong data-trivia-countdown>${triviaSeconds(state)}s</strong></div>
         <button class="teal-btn" data-award-player="${esc(answering.id)}">✓ SHOW ANSWER ON TV · +1</button>
         <button class="wrong-btn" id="wrongGuess">✕ WRONG · −1 / NEXT PLAYER</button>
-      `:`<div class="small-muted" style="text-align:center">Which player buzzed? Select below. Phone buzz order comes later.</div>
+      `:`<div class="small-muted waiting-phone-buzz" style="text-align:center">WAITING FOR PHONE BUZZERS</div>
+        <details class="host-buzz-override"><summary>HOST OVERRIDE · MANUAL BUZZ</summary>
         ${state.players.map(p=>`<button class="secondary" style="width:100%;margin:3px 0" data-claim-player="${esc(p.id)}" ${state.attemptedPlayers.includes(p.id)?'disabled':''}>${esc(p.name)} ${state.attemptedPlayers.includes(p.id)?'· ALREADY ANSWERED':'BUZZED'}</button>`).join('')}
+        </details>
       `}
-      <div class="small-muted" style="text-align:center;margin-top:8px">CURRENT STANDINGS</div>
-      <div class="player-score-list">${sortedPlayers().map(p=>`<div class="pscore"><span>${esc(p.name)}</span><strong>${p.score}</strong></div>`).join('')}</div>
       <button class="secondary" id="passQ" ${state.resolved?'disabled':''}>PASS · NOBODY KNOWS</button>
       <div class="resolution ${state.resolved?'done':''}">${esc(state.resolution||'WAITING FOR FIRST BUZZ')}</div>
       <button class="primary next-button" id="nextQ" ${readyForNext?'':'disabled'}>NEXT QUESTION →</button>
       <div class="gate">${readyForNext?'Question complete.':'15-second default per player. Hints add 5 seconds. Wrong or timeout costs −1.'}</div>
+      </div>
     </aside>`;
   }
 
   function showdownControlHtml(){
     const ready=state.resolved && state.revealed;
     const allFamilies=Object.entries(state.teams);
-    return `<aside class="score-control"><div class="score-title">FAMILY SCORE</div>
-      <div class="team-standing-list">${Object.entries(state.teams).sort((a,b)=>b[1].score-a[1].score).map(([id,t])=>`<div class="team-score-card"><span class="tname">${esc(t.name)}</span><span class="tscore">${t.score}</span></div>`).join('')}</div>
+    return `<aside class="score-control score-control-pinned"><div class="pinned-standing"><div class="score-title">FAMILY SCORE</div>
+      <div class="team-standing-list">${Object.entries(state.teams).sort((a,b)=>b[1].score-a[1].score).map(([id,t])=>`<div class="team-score-card"><span class="tname">${esc(t.name)}</span><span class="tscore">${t.score}</span></div>`).join('')}</div></div>
+      <div class="score-action-area">
       ${state.resolved?'<div class="small-muted" style="text-align:center">Question complete.</div>':state.activeTeam?`
         <div class="small-muted" style="text-align:center">${esc(state.teams[state.activeTeam].name)} is answering</div>
         <div class="family-clock"><span>FAMILY DISCUSSION</span><strong data-family-countdown>${familySeconds(state)}s</strong></div>
         <button class="teal-btn" data-award-team="${state.activeTeam}">✓ SHOW ANSWER ON TV · +1</button>
         <button class="wrong-btn" id="wrongFamily">✕ WRONG · −1 / NEXT FAMILY</button>
-      `:`<div class="small-muted" style="text-align:center">Which family buzzed? Select them below. Phone buzz order will be integrated later.</div>
+      `:`<div class="small-muted waiting-phone-buzz" style="text-align:center">WAITING FOR FAMILY BUZZERS</div>
+        <details class="host-buzz-override"><summary>HOST OVERRIDE · MANUAL BUZZ</summary>
         ${allFamilies.map(([id,t])=>`<button class="secondary" style="width:100%;margin:3px 0" data-claim-family="${id}" ${(!t.members.length||state.attemptedTeams.includes(id))?'disabled':''}>${esc(t.name)} ${!t.members.length?'· NO PLAYERS':state.attemptedTeams.includes(id)?'· ALREADY ANSWERED':'BUZZED'}</button>`).join('')}
+        </details>
       `}
       <button class="secondary" id="passQ" ${state.resolved?'disabled':''}>PASS · NOBODY KNOWS</button>
       <div class="resolution ${state.resolved?'done':''}">${esc(state.resolution||'WAITING FOR FIRST BUZZ')}</div>
       <button class="primary next-button" id="nextQ" ${ready?'':'disabled'}>NEXT QUESTION →</button>
       <div class="gate">${ready?'Question complete.':`Each family has one ${answerTimerSetting()}-second discussion attempt. Hints add 5 seconds while answering. A timeout costs −1.`}</div>
+      </div>
     </aside>`;
   }
   function specialHostHtml(){
@@ -2194,7 +2232,8 @@
     document.getElementById('applyFamilyCount')?.addEventListener('click',()=>{commitFamilyNames();setFamilyCount(Number(document.getElementById('familyCount').value));});
     document.querySelectorAll('[data-family-assign]').forEach(el=>el.addEventListener('change',()=>{commitFamilyNames();setFamilyAssignment(el.dataset.familyAssign,el.value);}));
     document.querySelectorAll('[data-family-name]').forEach(el=>el.addEventListener('change',()=>{commitFamilyNames();applyRosterToSetup();}));
-    document.getElementById('startFromSetup')?.addEventListener('click',()=>{if(state.mode==='showdown')commitFamilyNames();startGame();});
+    document.getElementById('startFromSetup')?.addEventListener('click',()=>{if(state.mode==='showdown')commitFamilyNames();enterGameLobby();});
+    document.getElementById('lobbyBack')?.addEventListener('click',async()=>{if(state.phase==='lobby'){state.phase='players';await sync();}});
 
     document.querySelectorAll('[data-timer-step]').forEach(b=>b.addEventListener('click',()=>setTimerSeconds(answerTimerSetting()+Number(b.dataset.timerStep))));
     document.getElementById('hint1')?.addEventListener('click',()=>useHint(1));
@@ -2383,22 +2422,40 @@
     </aside>`;
   }
 
+  function tvBuzzOrderPanel(s){
+    const ordered=s.buzzOrder||[];
+    const active=s.mode==='showdown'?s.activeTeam:s.activePlayer;
+    return `<aside class="tv-score-panel tv-buzz-panel"><div class="tv-score-title">BUZZ ORDER</div>
+      <div class="tv-buzz-description">${ordered.length?'FIRST BUZZ WINS THE TURN':'WAITING FOR BUZZERS'}</div>
+      <div class="tv-buzz-players">${ordered.map((v,i)=>{
+        const familyId=s.teamAssignments?.[v.playerId];
+        const id=s.mode==='showdown'?familyId:v.playerId;
+        const attempted=s.mode==='showdown'?s.attemptedTeams?.includes(id):s.attemptedPlayers?.includes(id);
+        const selected=!!active && active===id && (!s.buzzerWinnerId||s.buzzerWinnerId===v.playerId);
+        // In Family Showdown, one person claims the turn for their family.
+        const isActive=!!active && active===id && (s.mode==='trivia'||s.buzzerWinnerId===v.playerId);
+        const name=v.playerName||(s.players||[]).find(p=>p.id===v.playerId)?.name||'PLAYER';
+        const familyName=s.mode==='showdown' ? s.teams?.[familyId]?.name||'UNASSIGNED' : '';
+        return `<div class="tv-buzz-person ${attempted?'buzz-wrong':isActive?'buzz-active':''}"><span class="tv-buzz-position">${i+1}</span><div class="tv-buzz-person-name"><strong>${esc(name)}</strong>${familyName?`<small>${esc(familyName)}</small>`:''}</div><span class="tv-buzz-result">${attempted?'✕ WRONG':isActive?'ANSWERING': 'WAITING'}</span></div>`;
+      }).join('')||'<div class="tv-buzz-placeholder">Players are reading the question. Buzzers open automatically.</div>'}</div>
+    </aside>`;
+  }
+
   function questionTVHtml(s){
     const q=s.currentQuestion;
-    const pts=1;
-    const announcing=!!s.answerStartsAtMs && Date.now()<s.answerStartsAtMs;
+    const announcing=!!s.answerStartsAtMs && Date.now()<s.answerStartsAtMs && !s.resolved;
     const winnerName=s.buzzerWinnerId ? ((s.players||[]).find(p=>p.id===s.buzzerWinnerId)?.name||(s.buzzOrder||[]).find(p=>p.playerId===s.buzzerWinnerId)?.playerName) : '';
     const familyName=s.activeTeam?s.teams?.[s.activeTeam]?.name:'';
-    const turn=s.mode==='showdown'
-      ? `<div class="turn-banner ${announcing?'buzzer-winner-announcement':''}">${s.activeTeam ? `${esc(winnerName||familyName||'FAMILY')} ${winnerName?`· ${esc(familyName)}`:''}` : 'WAITING FOR A FAMILY TO BUZZ'}</div>${s.activeTeam&&!s.resolved&&!announcing?`<div class="family-clock tv-family-clock"><span>DISCUSS & ANSWER</span><strong data-family-countdown>${familySeconds(s)}s</strong></div>`:''}`
-      : (s.activePlayer&&!s.resolved?`<div class="turn-banner ${announcing?'buzzer-winner-announcement':''}">${esc(s.players.find(p=>p.id===s.activePlayer)?.name||'PLAYER')} ${announcing?'BUZZED FIRST':'IS ANSWERING'}</div>${!announcing?`<div class="family-clock tv-family-clock"><span>ANSWER TIME</span><strong data-trivia-countdown>${triviaSeconds(s)}s</strong></div>`:''}`:'');
-    const order=(s.buzzOrder||[]).slice(0,5);
-    const buzzStrip=order.length?`<div class="tv-buzz-strip"><strong>BUZZ ORDER</strong> ${order.map((v,i)=>`${i+1}. ${esc(v.playerName||'PLAYER')}`).join(' · ')}</div>`:'';
-    return `<div class="tv-pad tv-question-layout">${headerTV()}<main class="tv-main-grid"><section class="tv-card"><div class="tv-qtop"><div class="tv-qcat">${esc(q?.category||'')}</div><div class="tv-points">${pts} POINT${pts===1?'':'S'}</div></div><div class="tv-qbody">${turn}<div class="tv-question">${esc(q?.question||'')}</div>${buzzStrip}
+    const anyAnswering=!!(s.mode==='showdown'?s.activeTeam:s.activePlayer);
+    const who=s.mode==='showdown'?`${esc(winnerName||familyName||'FAMILY')}${winnerName&&familyName?` · ${esc(familyName)}`:''}`:esc((s.players||[]).find(p=>p.id===s.activePlayer)?.name||winnerName||'PLAYER');
+    const turn=!s.resolved&&anyAnswering?(announcing
+      ? `<div class="turn-banner buzzer-winner-announcement">${who} BUZZED FIRST</div>`
+      : `<div class="family-clock tv-family-clock tv-answer-clock"><span>${s.mode==='showdown'?'FAMILY DISCUSSION':'ANSWER TIME'}</span><strong ${s.mode==='showdown'?'data-family-countdown':'data-trivia-countdown'}>${s.mode==='showdown'?familySeconds(s):triviaSeconds(s)}s</strong></div>`):'';
+    return `<div class="tv-pad tv-question-layout">${headerTV()}<main class="tv-main-grid"><section class="tv-card"><div class="tv-qtop"><div class="tv-qcat">${esc(q?.category||'')}</div><div class="tv-points">1 POINT</div></div><div class="tv-qbody">${turn}<div class="tv-question">${esc(q?.question||'')}</div>
       ${s.hintsUsed.includes(1)?`<div class="tv-hint"><div class="label">HINT 1</div><div class="copy">${esc(q.hint1)}</div></div>`:''}
       ${s.hintsUsed.includes(2)?`<div class="tv-hint"><div class="label">HINT 2</div><div class="copy">${esc(q.hint2||'')}</div></div>`:''}
       ${s.revealed?`<div class="tv-answer"><div class="label">THE ANSWER IS</div><div class="copy">${esc(q.answer)}</div></div>`:''}
-    </div></section>${tvScorePanel(s)}</main></div>`;
+    </div></section>${s.revealed?tvScorePanel(s):tvBuzzOrderPanel(s)}</main></div>`;
   }
 
   function fullScoreTVHtml(s){
