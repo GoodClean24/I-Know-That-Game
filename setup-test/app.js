@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const BUILD = '3.1.1-staging-fixes-v18';
+  const BUILD = '3.1.1-staging-header-preview-v19';
   const Q = window.IKT_QUESTIONS;
   const FIREBASE_CONFIG = window.IKT_FIREBASE_CONFIG || {};
   const params = new URLSearchParams(location.search);
@@ -1191,7 +1191,7 @@
       <div class="left-actions">
         <button class="secondary" id="homeBtn">⌂ HOME</button>
         ${['question','countdown'].includes(state.phase)&&state.tvOverride!=='join'?`<button class="secondary" id="openLateJoinBtn">▣ SHOW JOIN QR CODE</button>`:''}
-        ${state.phase!=='home'&&state.mode?`<button class="secondary" id="tvPreviewBtn">TV PREVIEW</button>`:''}
+        ${state.phase!=='home'&&state.mode?`<button class="secondary" id="tvPreviewBtn" type="button" data-action="tv-preview">TV PREVIEW</button>`:''}
       </div>
       <div class="brand">
         <img src="assets/compact_logo.png" class="logo" alt="I KNOW THAT!">
@@ -2421,9 +2421,6 @@
   }
 
   /* ---------------- TV PREVIEW ---------------- */
-  if(VIEW==='host')document.addEventListener('click',event=>{
-    if(event.target.closest('#tvPreviewBtn')){event.preventDefault();openTVPreview();}
-  });
   function openTVPreview(){
     const existing=document.getElementById('tvPreviewOverlay');
     if(existing){tvPreviewOpen=true;renderTVPreview();return;}
@@ -2437,7 +2434,12 @@
   }
   function renderTVPreview(){
     const box=document.getElementById('tvPreviewBody');if(!box)return;
-    box.innerHTML=tvHtml(state,true);
+    try {
+      box.innerHTML=tvHtml(state,true);
+    } catch (err) {
+      console.error('TV Preview rendering failed:', err);
+      box.innerHTML='<div style="padding:32px;text-align:center;color:#f1deae"><h2>TV PREVIEW UNAVAILABLE</h2><p>Check the browser console for the error. The live game has not been changed.</p></div>';
+    }
     const returnBtn=document.getElementById('clearTvOverride');
     if(returnBtn) returnBtn.disabled=!state.tvOverride;
   }
@@ -2929,6 +2931,12 @@
   if(VIEW==='host'){
     app.addEventListener('click',e=>{
       const action=e.target.closest?.('[data-action]')?.dataset?.action;
+      if(action==='tv-preview'){
+        e.preventDefault();
+        e.stopPropagation();
+        openTVPreview();
+        return;
+      }
       if(action==='start-game'){
         e.preventDefault();
         e.stopPropagation();

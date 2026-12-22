@@ -1311,3 +1311,82 @@ body.ikt-phone-buzzer-visible #phoneBuzzButton{min-height:135px}}
 .tv-preview-body .tv-opening strong{font-size:clamp(54px,9vh,100px)}
 /* Keep the second answerer visible immediately, no blank or null countdown. */
 .host-timer-setting{flex-wrap:wrap}
+
+
+/* v19: header height and alignment. Keep actions, logo, and status wholly above game panels. */
+.host-shell{
+  grid-template-rows:84px minmax(0,1fr);
+  row-gap:10px;
+  padding-top:8px;
+}
+.host-header{
+  box-sizing:border-box;
+  min-height:0;
+  display:grid;
+  grid-template-columns:minmax(290px,1fr) minmax(250px,1fr) minmax(270px,1fr);
+  align-items:center;
+  padding:4px 6px 10px;
+  gap:12px;
+  position:relative;
+  z-index:2;
+}
+.host-header .left-actions{
+  display:flex;
+  flex-wrap:nowrap;
+  align-items:center;
+  justify-content:flex-start;
+  min-width:0;
+  gap:7px;
+}
+.host-header .left-actions button{
+  flex:none;
+  min-height:39px;
+  padding:7px 10px;
+  font-size:11px;
+  line-height:1.2;
+  white-space:nowrap;
+}
+.host-header .brand{
+  min-width:0;
+  align-self:center;
+  justify-self:center;
+  align-items:center;
+  max-height:65px;
+}
+.host-header .brand .logo{
+  width:76px;
+  max-height:58px;
+  object-fit:contain;
+  flex-shrink:0;
+}
+.host-header .brandtext{min-width:0}
+.host-header .brandtext .mode{font-size:14px;line-height:1.2}
+.host-header .brandtext .tiny{font-size:8px;line-height:1.2}
+.host-header .right-status{
+  min-width:0;
+  justify-self:end;
+  justify-content:flex-end;
+  align-items:center;
+  align-content:center;
+  gap:5px;
+}
+.host-header .right-status>div{
+  white-space:nowrap;
+  padding:5px 6px;
+  font-size:8px;
+}
+@media(max-width:1100px){
+  .host-header{grid-template-columns:minmax(230px,1fr) minmax(180px,1fr) minmax(185px,1fr);gap:5px}
+  .host-header .left-actions button{font-size:9px;padding:5px 6px}
+  .host-header .brand .logo{width:58px}
+  .host-header .brandtext .tiny{font-size:7px}
+  .host-header .brandtext .mode{font-size:12px}
+  .host-header .right-status>div{font-size:7px;padding:4px}
+}
+@media(max-width:760px){
+  .host-shell{grid-template-rows:102px minmax(0,1fr)}
+  .host-header{grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;gap:4px}
+  .host-header .left-actions{grid-column:1 / -1;grid-row:2;flex-wrap:wrap}
+  .host-header .brand{grid-row:1;grid-column:1;justify-self:start}
+  .host-header .right-status{grid-row:1;grid-column:2}
+}
