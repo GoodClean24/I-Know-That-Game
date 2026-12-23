@@ -1499,3 +1499,27 @@ body.ikt-interactive-phone #iktInteractivePhone{display:flex;min-height:100dvh;b
 .ikt-all-layout.ikt-twenty .tv-rank-badge{font-size:12px;width:23px;height:23px;min-width:23px}
 .ikt-all-layout.ikt-twenty .tv-player-row strong{font-size:clamp(13px,1.3vw,20px)}
 @media(max-height:750px){.ikt-all-layout.ikt-twenty .tv-score-panel{display:grid;grid-template-columns:1fr 1fr;align-content:start}.ikt-all-layout.ikt-twenty .tv-score-title{grid-column:1/-1}.ikt-all-layout.ikt-twenty .tv-player-row{grid-template-columns:17px minmax(0,1fr) auto}.ikt-all-layout.ikt-twenty .tv-rank-badge{width:17px;height:17px;min-width:17px;font-size:10px}.ikt-all-layout .tv-qbody{gap:5px}.ikt-all-layout .tv-answer{padding:5px}}
+
+/* Integration 03 — short opening countdown, no time limit on answers. */
+.ikt-all-tv-countdown{text-align:center;color:var(--cream);font-weight:1000}
+.ikt-all-tv-countdown>div{color:#79d8cf;font-size:clamp(24px,4vw,54px);letter-spacing:.05em}
+.ikt-all-tv-countdown strong{display:block;font-size:clamp(80px,15vw,210px);line-height:1.1}
+.ikt-all-tv-options>div.ikt-choice-correct{background:#197047!important;border:3px solid #a8efb6!important;color:#fff!important;box-shadow:0 0 14px #4fc98244}
+.ikt-all-result .result-card{max-width:96%;min-width:min(420px,90%);border-color:#ffe8aa}
+.ikt-all-result .ikt-award-winners{font-size:clamp(15px,1.7vw,28px)!important}
+.ikt-all-layout .tv-build-badge{font-size:12px}
+
+/* Unified 04: the same three-column Host game shell for all question types. */
+.ikt-unified-nav{display:grid;gap:6px;width:100%}
+.ikt-unified-nav button{width:100%;min-height:36px}
+.ikt-unified-nav .ikt-round-menu{margin:0}
+.ikt-unified-entries{overflow-y:auto}
+.ikt-unified-entries h3{color:var(--cream);margin:3px 0 6px;font-size:15px}
+.ikt-mini-entry{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:6px;padding:9px 4px;border-bottom:1px solid #32606a}
+.ikt-mini-entry b{overflow-wrap:anywhere;font-size:13px}
+.ikt-mini-entry span{overflow-wrap:anywhere;font-size:12px;color:#a5cdd0}
+.ikt-point-label{display:grid;gap:6px;font-size:12px;color:#79d8cf;font-weight:800}
+.ikt-point-label select{color:#f4e8c3;background:#102d37;border:1px solid #517d85;border-radius:7px;padding:9px;max-width:100%}
+.ikt-unified-all .ikt-options>div{font-size:clamp(13px,1.5vw,21px);padding:10px}
+.ikt-unified-all .ikt-all-rules{margin:8px 0}
+.ikt-unified-all .qtext{font-size:clamp(20px,2.2vw,34px)}

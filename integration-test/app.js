@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const BUILD = '4.0-test-integration-02';
+  const BUILD = '4.1-unified-test-04';
   const Q = window.IKT_QUESTIONS;
   const FIREBASE_CONFIG = window.IKT_FIREBASE_CONFIG || {};
   const params = new URLSearchParams(location.search);
@@ -190,6 +190,16 @@
 
   const cloud = new Cloud();
 
+  function timerPrefs(){
+    try{const p=JSON.parse(localStorage.getItem('ikt-unified-test-timers')||'{}');return {
+      familyTimerSeconds:Number.isInteger(p.familyTimerSeconds)&&p.familyTimerSeconds>=5&&p.familyTimerSeconds<=120?p.familyTimerSeconds:30,
+      triviaTimerSeconds:Number.isInteger(p.triviaTimerSeconds)&&p.triviaTimerSeconds>=5&&p.triviaTimerSeconds<=120?p.triviaTimerSeconds:15,
+      buzzerReadSeconds:Number.isInteger(p.buzzerReadSeconds)&&p.buzzerReadSeconds>=1&&p.buzzerReadSeconds<=10?p.buzzerReadSeconds:5
+    };}catch{return {familyTimerSeconds:30,triviaTimerSeconds:15,buzzerReadSeconds:5};}
+  }
+  function saveTimerPrefs(){
+    try{localStorage.setItem('ikt-unified-test-timers',JSON.stringify({familyTimerSeconds:state.familyTimerSeconds,triviaTimerSeconds:state.triviaTimerSeconds,buzzerReadSeconds:state.buzzerReadSeconds}));}catch{}
+  }
   function initialState(){
     return {
       code:'',
@@ -208,9 +218,7 @@
       attemptedTeams:[],
       familyTimerDeadlineMs:null,
       familyTimerRemainingMs:null,
-      familyTimerSeconds:30,
-      triviaTimerSeconds:15,
-      buzzerReadSeconds:5,
+      ...timerPrefs(),
       activePlayer:null,
       attemptedPlayers:[],
       triviaIntroDeadlineMs:null,
@@ -220,6 +228,8 @@
       triviaTurnDurationSeconds:null,
       questionIndex:0,
       questionOrder:[],
+      mixHistory:[],
+      instructionsSeen:{},
       currentQuestion:null,
       hintsUsed:[],
       revealed:false,
@@ -306,6 +316,7 @@
   async function setBuzzerReadSeconds(n){
     if(!Number.isInteger(n)||n<1||n>10)return;
     state.buzzerReadSeconds=n;
+    saveTimerPrefs();
     await sync();
   }
   async function setTimerSeconds(n){
@@ -313,6 +324,7 @@
     const k=state.mode==='showdown'?'familyTimerSeconds':'triviaTimerSeconds';
     if(Number(state[k]||0)===n)return;
     state[k]=n;
+    saveTimerPrefs();
     await sync();
   }
   function stopTriviaClock(){
@@ -532,7 +544,10 @@
 
   function prepareGame(){
     const bank=questionBank(state.mode);
-    state.questionOrder=shuffledIds(bank).slice(0,MODES[state.mode].total);
+    state.questionOrder=shuffledIds(bank).slice(0,1);
+    state.mixHistory=['trivia'];
+    state.instructionsSeen={};
+    state.testSpecialSeen=[];
     state.testSeen=[];
     state.questionIndex=0;
     loadCurrentQuestion();
@@ -659,9 +674,11 @@
     // Phase 1: answer is visible by itself.
     // Phase 2: after 2 seconds, show score / no-points overlay for 2 seconds.
     // Phase 3: overlay disappears and the revealed answer remains visible.
+    const slot=state.questionIndex;
     await sync();
 
     setTimeout(async()=>{
+      if(state.phase!=='question'||state.questionIndex!==slot)return;
       state.resultOverlay={big,sub,kind};
 
       if(!cloud.enabled && !tvPreviewOpen){
@@ -672,7 +689,7 @@
 
       setTimeout(async()=>{
         if(
-          state.resultOverlay &&
+          state.phase==='question'&&state.questionIndex===slot&&state.resultOverlay &&
           state.resultOverlay.big===big &&
           state.resultOverlay.sub===sub
         ){
@@ -776,17 +793,48 @@
     return true;
   }
 
-  async function nextQuestion(){
-    if(!state.resolved || !state.revealed) return;
-    snapshotForUndo();
-    if(state.questionIndex >= state.questionOrder.length-1){
-      finishGame();
+  // Shared question slot scheduler. Test Mode records seen questions only in
+  // the current practice session, and never ends automatically at 20/30.
+  let advancingMixed=false;
+  function mixChoice(history,available){
+    const target=Math.round((history.length+1)*0.4);
+    return available.includes('all')&&history.filter(t=>t==='all').length<target?'all':(available.includes('trivia')?'trivia':available[0]);
+  }
+  function availableQuestionTypes(){
+    const types=[];
+    if(questionBank(state.mode).some(q=>!(state.testSeen||[]).includes(q.id)))types.push('trivia');
+    if(window.IKT_ROUNDS.hasMore('all',state))types.push('all');
+    return types;
+  }
+  function previousType(){return state.phase==='interactive'?state.interactiveRound?.type||'trivia':'trivia';}
+  async function nextQuestion(force='auto'){
+    if(advancingMixed)return;
+    const ready=state.phase==='question'&&state.resolved&&state.revealed ||
+      state.phase==='interactive'&&state.interactiveRound?.stage==='revealed'&&Date.now()>=(state.interactiveRound?.awardEnd||0);
+    if(!ready)return;
+    const available=availableQuestionTypes();
+    const past=state.mixHistory?.length?state.mixHistory:['trivia'];
+    const type=force==='more'?previousType():force==='auto'?mixChoice(past,available):force;
+    if(!available.includes(type)){
+      alert('No unused '+(type==='all'?'All Play':'trivia')+' demo questions remain. Choose another type or end the practice game.');
       return;
     }
-    state.questionIndex++;
-    loadCurrentQuestion();
-    await sync();
-    autoStartPhoneRound();
+    advancingMixed=true;const before=deepClone(state);snapshotForUndo();
+    try{
+      state.questionIndex=(Number(state.questionIndex)||0)+1;
+      state.mixHistory=[...past,type];
+      state.tvOverride='';state.resultOverlay=null;
+      if(type==='all'){
+        state.questionOrder[state.questionIndex]=null;
+        await window.IKT_ROUNDS.startNext('all');
+      }else{
+        const pool=questionBank(state.mode).filter(q=>!(state.testSeen||[]).includes(q.id));
+        state.questionOrder[state.questionIndex]=shuffledIds(pool)[0];
+        state.interactiveRound=null;state.phase='question';loadCurrentQuestion();
+        await sync();autoStartPhoneRound();
+      }
+    }catch(err){state=before;history.pop();renderHost();alert(err.message||String(err));}
+    finally{advancingMixed=false;}
   }
   async function changeQuestion(){
     snapshotForUndo();
@@ -2363,7 +2411,7 @@
     document.querySelectorAll('[data-claim-family]').forEach(b=>b.addEventListener('click',()=>claimFamily(b.dataset.claimFamily)));
     document.getElementById('wrongFamily')?.addEventListener('click',()=>wrongFamily(false));
     document.getElementById('passQ')?.addEventListener('click',passQuestion);
-    document.getElementById('nextQ')?.addEventListener('click',nextQuestion);
+    document.getElementById('nextQ')?.addEventListener('click',()=>nextQuestion());
 
     document.querySelectorAll('[data-bonus-value]').forEach(b=>b.addEventListener('click',()=>bonusSetValue(Number(b.dataset.bonusValue))));
     document.getElementById('bonusHint1')?.addEventListener('click',()=>bonusHint(1));
@@ -2934,7 +2982,7 @@
 
   window.IKT_ROUNDS.install({
     cloud,gameCode:GAME_CODE,view:VIEW,getState:()=>state,
-    sync,renderHost,esc,uid,finishGame,headerTV,tvScorePanel,playingIds:()=>familyRoster.filter(p=>p.playing).map(p=>p.id),
+    sync,renderHost,esc,uid,finishGame,headerTV,tvScorePanel,advance:nextQuestion,availableTypes:availableQuestionTypes,timerSettingHtml,buzzerReadSettingHtml,playingIds:()=>familyRoster.filter(p=>p.playing).map(p=>p.id),
     playerId:()=>currentPlayerId,playerPlaying:()=>Boolean(myRosterEntry?.playing),
     cancelBuzz:()=>window.IKT_HOST_BUZZER?.cancelRound({silent:true}),
     timerSeconds:answerTimerSetting

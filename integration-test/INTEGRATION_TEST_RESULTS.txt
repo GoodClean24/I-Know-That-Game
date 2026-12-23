@@ -18,6 +18,12 @@ PASS popular
 PASS beat
 PASS word
 PASS ladder
-PASS All Play 20 players, custom settings, correct/pass, single award
-PASS All Play family scoring
+PASS All Play 20 players, auto reveal, no answer timer, correct/pass, winner then points
+PASS All Play family scoring, Host closes incomplete round
 ALL 14 ROUND TRANSITION TESTS PASSED
+PASS automatic 60/40 mix and shared scores
+PASS manual choose, more like this, reminder toggle
+PASS no question-count ending, Host end
+PASS Family shared layout and scores
+PASS saved timer preferences
+UNIFIED FOUNDATION TESTS PASSED
