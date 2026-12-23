@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const BUILD = '4.1-unified-test-05';
+  const BUILD = '4.1-unified-test-06';
   const Q = window.IKT_QUESTIONS;
   const FIREBASE_CONFIG = window.IKT_FIREBASE_CONFIG || {};
   const params = new URLSearchParams(location.search);
@@ -365,7 +365,7 @@
     state.triviaTimerStage='answer';
     state.triviaTurnDurationSeconds=Number(state.triviaTimerSeconds||15);
     state.triviaIntroDeadlineMs=null;
-    state.answerStartsAtMs=Date.now()+3000;
+    state.answerStartsAtMs=Math.max(Date.now(),Number(state.wrongFlashUntilMs||0))+3000;
     state.triviaAnswerDeadlineMs=(state.answerStartsAtMs||Date.now())+state.triviaTurnDurationSeconds*1000;
     state.triviaTimerRemainingMs=null;
     state.resolution=state.players.find(p=>p.id===id).name+' BUZZED';
@@ -384,7 +384,7 @@
     state.activePlayer=null;
     state.buzzerWinnerId=null;
     state.resolution=`${p.name.toUpperCase()} −1 · ${timedOut?'TIME UP':'WRONG'}`;
-    state.resultOverlay=null; // The TV buzz-order row shows the deduction without obscuring the next turn.
+    state.resultOverlay=null;state.wrongFlashUntilMs=Date.now()+1200;
     if(state.players.every(x=>state.attemptedPlayers.includes(x.id))){
       state.resolved=true;
       state.revealed=true;
@@ -416,6 +416,7 @@
     }
     // Make the winner announcement disappear exactly when the answer clock begins.
     const displayState=VIEW==='tv'?tvState:state;
+    for(const el of document.querySelectorAll('[data-wrong-flash-until]')){if(Date.now()>=Number(el.dataset.wrongFlashUntil))el.remove();}
     if(displayState?.phase==='question'&&displayState.answerStartsAtMs&&Date.now()>=displayState.answerStartsAtMs){
       if(VIEW==='tv' && document.querySelector('.buzzer-winner-announcement'))app.innerHTML=tvHtml(displayState,false);
       if(VIEW==='host' && tvPreviewOpen && document.querySelector('#tvPreviewBody .buzzer-winner-announcement'))renderTVPreview();
@@ -424,7 +425,7 @@
       const current=VIEW==='tv'?tvState:state;
       if(!current)continue;
       const sec=triviaSeconds(current);
-      el.textContent=sec==null?'--':`${sec}s`;
+      el.textContent=sec==null?'GET READY':`${sec}s`;
       el.classList.toggle('timer-urgent',sec!=null && sec<=5);
     }
     if(VIEW==='host' && state.mode==='trivia' && state.phase==='question' && state.activePlayer && !state.resolved && !['pause','join'].includes(state.tvOverride)){
@@ -439,7 +440,7 @@
       const current=VIEW==='tv' ? tvState : state;
       if(!current)continue;
       const sec=familySeconds(current);
-      el.textContent=sec===null?'--':`${sec}s`;
+      el.textContent=sec===null?'GET READY':`${sec}s`;
       el.classList.toggle('timer-urgent',sec!==null && sec<=10);
     }
     if(VIEW==='host' && state.mode==='showdown' && state.phase==='question' &&
@@ -554,6 +555,7 @@
   }
 
   function loadCurrentQuestion(){
+    state.wrongFlashUntilMs=0;
     const id=state.questionOrder[state.questionIndex];
     state.currentQuestion = getQuestion(id);
     state.testSeen=[...new Set([...(state.testSeen||[]),id])];
@@ -592,16 +594,16 @@
     lastSyncStatus='STARTING…';
     try{
       prepareGame();
-      state.phase='countdown';
-      state.gameStartAtMs=Date.now()+10000;
+      state.phase='question';
+      state.gameStartAtMs=null;
       state.tvOverride='';
       state.buzzOrder=[];
       history=[];
-      // TV gets its single 10-second opening countdown; phones stay waiting.
+      // Start the first question immediately; preserve its normal reading delay.
       await sync();
       if(lastSyncStatus==='SYNC ERROR') throw new Error(lastSyncError || 'TV sync failed');
-      scheduleOpeningQuestion();
-      lastSyncStatus='GAME START COUNTDOWN';
+      autoStartPhoneRound();
+      lastSyncStatus='GAME STARTED';
     }catch(err){
       lastSyncStatus='SYNC ERROR';lastSyncError=err.message||String(err);
       alert('Game start failed: '+lastSyncError);
@@ -746,10 +748,10 @@
     if(state.mode!=='showdown'||state.resolved||state.activeTeam||!state.teams[team]||state.attemptedTeams.includes(team)||!state.teams[team].members.length)return;
     snapshotForUndo();
     state.activeTeam=team;
-    state.answerStartsAtMs=Date.now()+3000;
+    state.answerStartsAtMs=Math.max(Date.now(),Number(state.wrongFlashUntilMs||0))+3000;
     state.familyTimerDeadlineMs=(state.answerStartsAtMs||Date.now())+Number(state.familyTimerSeconds||30)*1000;
     state.familyTimerRemainingMs=null;
-    state.resultOverlay=null;state.resolution=playerName ? `${playerName} BUZZED FOR ${state.teams[team].name}` : state.teams[team].name+' ANSWERING';await sync();
+    state.resultOverlay=null;state.resolution=state.teams[team].name+' ANSWERING';await sync();
   }
   async function awardTeam(team){
     if(state.answerStartsAtMs&&Date.now()<state.answerStartsAtMs)return;
@@ -772,7 +774,7 @@
     state.activeTeam=null;
     state.buzzerWinnerId=null;
     state.resolution=state.teams[team].name+(timedOut?' -1 · TIME UP':' -1 · NEXT FAMILY MAY ANSWER');
-    state.resultOverlay=null; // No full-screen hold between queued family attempts.
+    state.resultOverlay=null;state.wrongFlashUntilMs=Date.now()+1200;
     if(Object.entries(state.teams).every(([k,t])=>!t.members.length||state.attemptedTeams.includes(k))){
       state.resolved=true;state.revealed=true;
     }
@@ -826,7 +828,7 @@
       state.tvOverride='';state.resultOverlay=null;
       if(type==='all'){
         state.questionOrder[state.questionIndex]=null;
-        await window.IKT_ROUNDS.startNext('all');
+        await window.IKT_ROUNDS.startNext('all',{autoStart:force==='more'});
       }else{
         const pool=questionBank(state.mode).filter(q=>!(state.testSeen||[]).includes(q.id));
         state.questionOrder[state.questionIndex]=shuffledIds(pool)[0];
@@ -837,6 +839,7 @@
     finally{advancingMixed=false;}
   }
   async function changeQuestion(){
+    state.wrongFlashUntilMs=0;
     snapshotForUndo();
     const bank=questionBank(state.mode).filter(q=>!state.questionOrder.includes(q.id)&&!(state.testSeen||[]).includes(q.id));
     if(!bank.length){alert('No unused test questions left.');return;}
@@ -1741,7 +1744,7 @@
       <div class="score-action-area">
       ${state.resolved?'<div class="small-muted" style="text-align:center">Question complete.</div>':answering?`
         <div class="small-muted" style="text-align:center">${esc(answering.name)} IS ANSWERING</div>
-        <div class="family-clock"><span>ANSWER TIME</span><strong data-trivia-countdown>${triviaSeconds(state)}s</strong></div>
+        <div class="family-clock"><span>ANSWER TIME</span><strong data-trivia-countdown>${triviaSeconds(state)==null?'GET READY':triviaSeconds(state)+'s'}</strong></div>
         <button class="teal-btn" data-award-player="${esc(answering.id)}">✓ SHOW ANSWER ON TV · +1</button>
         <button class="wrong-btn" id="wrongGuess">✕ WRONG · −1 / NEXT PLAYER</button>
       `:`<div class="small-muted waiting-phone-buzz" style="text-align:center">WAITING FOR PHONE BUZZERS</div>
@@ -1766,7 +1769,7 @@
       <div class="score-action-area">
       ${state.resolved?'<div class="small-muted" style="text-align:center">Question complete.</div>':state.activeTeam?`
         <div class="small-muted" style="text-align:center">${esc(state.teams[state.activeTeam].name)} is answering</div>
-        <div class="family-clock"><span>FAMILY DISCUSSION</span><strong data-family-countdown>${familySeconds(state)}s</strong></div>
+        <div class="family-clock"><span>FAMILY DISCUSSION</span><strong data-family-countdown>${familySeconds(state)==null?'GET READY':familySeconds(state)+'s'}</strong></div>
         <button class="teal-btn" data-award-team="${state.activeTeam}">✓ SHOW ANSWER ON TV · +1</button>
         <button class="wrong-btn" id="wrongFamily">✕ WRONG · −1 / NEXT FAMILY</button>
       `:`<div class="small-muted waiting-phone-buzz" style="text-align:center">WAITING FOR FAMILY BUZZERS</div>
@@ -2515,6 +2518,7 @@
   }
 
   function tvReactionOverlay(s){
+    if(Number(s?.wrongFlashUntilMs||0)>Date.now())return `<div class="result-overlay" data-wrong-flash-until="${s.wrongFlashUntilMs}"><div class="result-card wrong"><div class="big">✕</div><div class="sub">WRONG</div></div></div>`;
     if(!s?.resultOverlay) return '';
     return `<div class="result-overlay">
       <div class="result-card ${esc(s.resultOverlay.kind||'correct')}">

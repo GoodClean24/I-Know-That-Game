@@ -1,0 +1,24 @@
+PASS automatic 60/40 mix and shared scores
+PASS manual choose, more like this, reminder toggle
+PASS no question-count ending, Host end
+PASS Family shared layout and scores
+PASS saved timer preferences
+PASS game starts immediately; wrong X and next player timing
+UNIFIED FOUNDATION TESTS PASSED
+PASS all
+PASS odd
+PASS truth
+PASS believe
+PASS leader
+PASS price
+PASS closest
+PASS wager
+PASS phrase
+PASS progressive
+PASS popular
+PASS beat
+PASS word
+PASS ladder
+PASS All Play 20 players, auto reveal, no answer timer, correct/pass, answer then name and points
+PASS All Play family scoring, Host closes incomplete round
+ALL 14 ROUND TRANSITION TESTS PASSED
