@@ -1,0 +1,21 @@
+app.js syntax OK
+buzzer-bridge.js syntax OK
+buzzer-timing.js syntax OK
+interactive-rounds.js syntax OK
+interactive-data.js syntax OK
+questions.js syntax OK
+PASS all
+PASS odd
+PASS truth
+PASS believe
+PASS leader
+PASS price
+PASS closest
+PASS wager
+PASS phrase
+PASS progressive
+PASS popular
+PASS beat
+PASS word
+PASS ladder
+ALL 14 ROUND TRANSITION TESTS PASSED
