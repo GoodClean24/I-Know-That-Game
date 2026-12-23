@@ -1436,3 +1436,21 @@ body.ikt-phone-buzzer-visible #phoneBuzzButton{min-height:135px}}
 .question-wrong-card{display:grid;justify-items:center;border:3px solid #ff554e;background:#220b0b;color:#ff554e;padding:10px 28px;}
 .question-wrong-card strong{font-size:clamp(100px,15vw,220px);line-height:.85;font-weight:1000;text-shadow:0 3px 10px #000;}
 .question-wrong-card span{font-size:clamp(18px,2vw,30px);font-weight:1000;letter-spacing:.09em;}
+.tv-question-layout .tv-card {
+    position: relative;
+}
+
+.tv-question-layout .tv-card .result-overlay {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+}
+
+.tv-question-layout .tv-card .result-card {
+    max-width: 92%;
+    min-width: min(440px, 85%);
+    margin: 0;
+    transform: none;
+    position: static;
+}
