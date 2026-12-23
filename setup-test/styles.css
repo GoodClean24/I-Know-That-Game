@@ -1414,6 +1414,13 @@ body.ikt-phone-buzzer-visible #phoneBuzzButton{min-height:135px}}
 }
 
 /* V22: visible WRONG feedback, independent of queued next-turn timing. */
-.tv-wrong-flash{position:absolute;z-index:1000;left:42%;top:55%;transform:translate(-50%,-50%);display:grid;justify-items:center;pointer-events:none;color:#ff554e;text-shadow:0 4px 10px #000,0 0 30px #55140f;background:rgba(20,5,5,.89);padding:14px 36px;border:4px solid #ff554e;border-radius:24px}
+.tv-wrong-flash{position:absolute;z-index:1000;left:40%;top:58%;transform:translate(-50%,-50%);display:grid;justify-items:center;pointer-events:none;color:#ff554e;text-shadow:0 4px 10px #000,0 0 30px #55140f;background:rgba(20,5,5,.89);padding:14px 36px;border:4px solid #ff554e;border-radius:24px}
 .tv-wrong-flash strong{font-size:clamp(100px,15vw,210px);line-height:.85;font-weight:1000}
 .tv-wrong-flash span{font-size:clamp(18px,2.5vw,34px);font-weight:1000;letter-spacing:.12em}
+
+/* V22.2 — Award aligned to the answer box, never to the full TV/scoreboard. */
+.tv-question-layout .tv-answer{position:relative;overflow:visible;}
+.tv-question-layout .answer-reaction-overlay{position:absolute;inset:0;display:grid;place-items:center;background:transparent;z-index:1001;pointer-events:none;}
+.tv-question-layout .answer-reaction-overlay .result-card{min-width:0;width:max-content;max-width:96%;box-sizing:border-box;padding:clamp(12px,1.4vw,22px);box-shadow:0 4px 20px rgba(0,0,0,.6);}
+.tv-question-layout .answer-reaction-overlay .result-card .big{font-size:clamp(30px,5vw,72px);line-height:1.06;overflow-wrap:anywhere;}
+.tv-question-layout .answer-reaction-overlay .result-card .sub{font-size:clamp(12px,1.25vw,20px);}

@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const BUILD = '3.1.2-staging-party-v22';
+  const BUILD = '3.1.4-staging-party-v22.2';
   const Q = window.IKT_QUESTIONS;
   const FIREBASE_CONFIG = window.IKT_FIREBASE_CONFIG || {};
   const params = new URLSearchParams(location.search);
@@ -426,7 +426,7 @@
     state.buzzerWinnerId=null;
     state.resolution=`${p.name.toUpperCase()} −1 · ${timedOut?'TIME UP':'WRONG'}`;
     state.resultOverlay=null;
-    state.wrongFlash={until:Date.now()+1200,label:timedOut?'TIME UP':'WRONG'};
+    emitWrongFlash(timedOut);
     if(state.players.every(x=>state.attemptedPlayers.includes(x.id))){
       state.resolved=true;
       state.revealed=true;
@@ -451,6 +451,31 @@
       state.familyTimerRemainingMs=null;
     }
   }
+  // One independent receipt clock per browser. A delayed Firestore snapshot
+  // still starts a full two-second reaction; repeat snapshots never restart it.
+  const wrongFlashSeen = new Set();
+  let receivedWrongFlash = null;
+  function emitWrongFlash(timedOut){
+    state.wrongFlash={
+      id:uid()+'-'+Date.now(),
+      questionId:state.currentQuestion?.id||'',
+      label:timedOut?'TIME UP':'WRONG'
+    };
+  }
+  function observeWrongFlash(s,localNow=performance.now()){
+    const event=s?.wrongFlash;
+    if(s?.phase!=='question'||!event?.id||event.questionId!==s.currentQuestion?.id){
+      receivedWrongFlash=null;
+      return;
+    }
+    if(wrongFlashSeen.has(event.id))return;
+    wrongFlashSeen.add(event.id);
+    receivedWrongFlash={id:event.id,questionId:event.questionId,label:event.label,expiresAt:localNow+2000};
+  }
+  function visibleWrongFlash(s,localNow=performance.now()){
+    const event=receivedWrongFlash;
+    return s?.phase==='question'&&!s.tvOverride&&event&&event.id===s.wrongFlash?.id&&event.questionId===s.currentQuestion?.id&&event.expiresAt>localNow?event:null;
+  }
   function refreshFamilyClockDisplays(){
     for(const el of document.querySelectorAll('[data-opening-countdown]')){
       const s=VIEW==='tv'?tvState:state;
@@ -458,7 +483,7 @@
     }
     // Make the winner announcement disappear exactly when the answer clock begins.
     const displayState=VIEW==='tv'?tvState:state;
-    if(!displayState?.wrongFlash||Date.now()>=displayState.wrongFlash.until){
+    if(!visibleWrongFlash(displayState)){
       for(const el of document.querySelectorAll('.tv-wrong-flash'))el.remove();
     }
     if(displayState?.phase==='question'&&displayState.answerStartsAtMs&&Date.now()>=displayState.answerStartsAtMs){
@@ -500,6 +525,7 @@
   async function sync(){
     state.updatedAtMs = Date.now();
     state.syncRevision = (state.syncRevision||0) + 1;
+    observeWrongFlash(state);
     renderHost();
     if(tvPreviewOpen) renderTVPreview();
 
@@ -514,9 +540,12 @@
         console.error('Cloud save failed',err);
         lastSyncStatus='SYNC ERROR';
         lastSyncError=err.message || String(err);
+        renderHost();
+        return false;
       }
       renderHost();
     }
+    return true;
   }
   function snapshotForUndo(){
     history.push(deepClone(state));
@@ -600,6 +629,7 @@
     const id=state.questionOrder[state.questionIndex];
     state.currentQuestion = getQuestion(id);
     state.wrongFlash=null;
+    state.lastAward=null;
     state.hintsUsed=[];
     state.revealed=false;
     state.resolved=false;
@@ -725,13 +755,20 @@
     },2500);
   }
 
-  async function revealThenResult(big,sub,kind='score'){
-    // Phase 1: answer is visible by itself.
-    // Phase 2: after 2 seconds, show score / no-points overlay for 2 seconds.
-    // Phase 3: overlay disappears and the revealed answer remains visible.
-    await sync();
+  async function revealThenResult(big,sub,kind='score',award=null){
+    // A delayed award must never appear after an undo, a new question or a new game.
+    const originalState=state;
+    const questionId=state.currentQuestion?.id;
+    const originalPhase=state.phase;
+    const sameResult=()=>state===originalState&&state.currentQuestion?.id===questionId&&state.phase===originalPhase&&(!award||state.lastAward?.id===award.id);
+    const saved=await sync();
+    if(award&&saved===false){
+      alert('The point was added on Host, but TV sync failed. Check the connection and scoreboard before making any score adjustment.');
+      return;
+    }
 
     setTimeout(async()=>{
+      if(!sameResult())return;
       state.resultOverlay={big,sub,kind};
 
       if(!cloud.enabled && !tvPreviewOpen){
@@ -742,7 +779,7 @@
 
       setTimeout(async()=>{
         if(
-          state.resultOverlay &&
+          sameResult()&&state.resultOverlay &&
           state.resultOverlay.big===big &&
           state.resultOverlay.sub===sub
         ){
@@ -763,23 +800,28 @@
     await sync();
   }
 
+  function applyRegularPoint(target,targetId){
+    const before=Number(target.score);
+    if(!Number.isSafeInteger(before)){alert('Invalid score. Use ADJUST SCORES before awarding the point.');return null;}
+    const after=before+1;
+    target.score=after;
+    const award={id:uid()+'-'+Date.now(),questionId:state.currentQuestion?.id||'',targetId,mode:state.mode,before,after};
+    state.lastAward=award;
+    return award;
+  }
   async function awardIndividual(playerId){
-    if(state.resolved) return;
-    snapshotForUndo();
+    if(state.phase!=='question'||state.resolved)return;
     const p=state.players.find(x=>x.id===playerId);
     if(state.answerStartsAtMs&&Date.now()<state.answerStartsAtMs)return;
     if(!p || (state.mode==='trivia' && (playerId!==state.activePlayer || state.triviaTimerStage!=='answer' || triviaSeconds(state)===0)))return;
+    snapshotForUndo();
+    const award=applyRegularPoint(p,playerId);
+    if(!award)return;
     stopTriviaClock();
-    p.score += 1;
     state.resolved=true;
     state.revealed=true;
-    state.resolution=`${p.name.toUpperCase()} +1 POINT`;
-
-    await revealThenResult(
-      `${p.name.toUpperCase()} +1`,
-      'POINT AWARDED',
-      'score'
-    );
+    state.resolution=`${p.name.toUpperCase()} +1 POINT · TOTAL ${award.after}`;
+    await revealThenResult(`${p.name.toUpperCase()} +1`,`POINT AWARDED · TOTAL: ${award.after}`,'score',award);
   }
 
   async function passQuestion(){
@@ -805,15 +847,16 @@
     state.resultOverlay=null;state.resolution=playerName ? `${playerName} BUZZED FOR ${state.teams[team].name}` : state.teams[team].name+' ANSWERING';await sync();
   }
   async function awardTeam(team){
+    if(state.phase!=='question'||state.resolved||team!==state.activeTeam||!state.teams[team])return;
     if(state.answerStartsAtMs&&Date.now()<state.answerStartsAtMs)return;
-    if(state.resolved || team!==state.activeTeam||!state.teams[team])return;
     if(familySeconds(state)===0){await wrongFamily(true);return;}
     snapshotForUndo();
+    const award=applyRegularPoint(state.teams[team],team);
+    if(!award)return;
     stopFamilyClock();
-    state.teams[team].score+=1;
     state.resolved=true;state.revealed=true;
-    state.resolution=`${state.teams[team].name} +1`;
-    await revealThenResult(`${state.teams[team].name} +1`,'POINT AWARDED','score');
+    state.resolution=`${state.teams[team].name} +1 POINT · TOTAL ${award.after}`;
+    await revealThenResult(`${state.teams[team].name} +1`,`POINT AWARDED · TOTAL: ${award.after}`,'score',award);
   }
   async function wrongFamily(timedOut=false){
     const team=state.activeTeam;
@@ -826,7 +869,7 @@
     state.buzzerWinnerId=null;
     state.resolution=state.teams[team].name+(timedOut?' -1 · TIME UP':' -1 · NEXT FAMILY MAY ANSWER');
     state.resultOverlay=null;
-    state.wrongFlash={until:Date.now()+1200,label:timedOut?'TIME UP':'WRONG'};
+    emitWrongFlash(timedOut);
     if(Object.entries(state.teams).every(([k,t])=>!t.members.length||state.attemptedTeams.includes(k))){
       state.resolved=true;state.revealed=true;
     }
@@ -2355,7 +2398,7 @@
     });
     document.getElementById('resumeSavedGame')?.addEventListener('click',()=>{
       if(!savedGameToResume)return;
-      if(savedGameToResume.build!==BUILD){alert('This save is from an older build. Choose START NEW before playing Version 22.');return;}
+      if(![BUILD,'3.1.2-staging-party-v22','3.1.3-staging-party-v22.1'].includes(savedGameToResume.build)){alert('This save is from an older build. Choose START NEW before playing Version 22.');return;}
       state=deepClone(savedGameToResume);
       state.code=GAME_CODE;
       history=[];
@@ -2525,6 +2568,7 @@
       console.log(`[IKT] TV snapshot received. phase="${gameState.phase}" updatedAtMs=${gameState.updatedAtMs}`);
       tvState=gameState;
       tvState.tvReceivedAtMs=Date.now();
+      observeWrongFlash(tvState);
       app.innerHTML=tvHtml(tvState,false);
     });
     const beat=()=>cloud.displayHeartbeat(REQUESTED_CODE).catch(console.error);
@@ -2532,9 +2576,9 @@
     app.innerHTML=`<div class="tv-takeover"><div class="takeover-card"><img src="assets/compact_logo.png" class="logo" style="margin:0 auto"><div class="takeover-title">JOINING GAME…</div><div class="takeover-note">${REQUESTED_CODE} · BUILD ${BUILD}</div></div></div>`;
   }
 
-  function tvReactionOverlay(s){
-    if(!s?.resultOverlay) return '';
-    return `<div class="result-overlay">
+  function tvReactionOverlay(s,anchored=false){
+    if(!s?.resultOverlay)return '';
+    return `<div class="result-overlay${anchored?' answer-reaction-overlay':''}">
       <div class="result-card ${esc(s.resultOverlay.kind||'correct')}">
         <div class="big">${esc(s.resultOverlay.big)}</div>
         <div class="sub">${esc(s.resultOverlay.sub)}</div>
@@ -2557,9 +2601,11 @@
     else if(s.phase==='final') content=finalTVHtml(s);
     else content=connectedTVHtml(s);
 
-    const flash=s.phase==='question'&&!s.tvOverride&&s.wrongFlash?.until>Date.now()
-      ? `<div class="tv-wrong-flash"><strong>✕</strong><span>${esc(s.wrongFlash.label)}</span></div>`:'';
-    return `<div class="tv-root">${content}${tvReactionOverlay(s)}${flash}<div class="tv-build-badge">BUILD ${BUILD} · ${esc(String(s.phase||'').toUpperCase())}</div></div>`;
+    const wrong=visibleWrongFlash(s);
+    const flash=wrong
+      ? `<div class="tv-wrong-flash" role="status"><strong>✕</strong><span>${esc(wrong.label)}</span></div>`:'';
+    const scoreInAnswer=s.phase==='question'&&!s.tvOverride&&s.revealed&&s.resultOverlay?.kind==='score';
+    return `<div class="tv-root">${content}${scoreInAnswer?'':tvReactionOverlay(s)}${flash}<div class="tv-build-badge">BUILD ${BUILD} · ${esc(String(s.phase||'').toUpperCase())}</div></div>`;
   }
 
   
@@ -2647,7 +2693,7 @@
     return `<div class="tv-pad tv-question-layout">${headerTV()}<main class="tv-main-grid"><section class="tv-card"><div class="tv-qtop"><div class="tv-qcat">${esc(q?.category||'')}</div><div class="tv-points">1 POINT</div></div><div class="tv-qbody">${turn}<div class="tv-question">${esc(q?.question||'')}</div>
       ${s.hintsUsed.includes(1)?`<div class="tv-hint"><div class="label">HINT 1</div><div class="copy">${esc(q.hint1)}</div></div>`:''}
       ${s.hintsUsed.includes(2)?`<div class="tv-hint"><div class="label">HINT 2</div><div class="copy">${esc(q.hint2||'')}</div></div>`:''}
-      ${s.revealed?`<div class="tv-answer"><div class="label">THE ANSWER IS</div><div class="copy">${esc(q.answer)}</div></div>`:''}
+      ${s.revealed?`<div class="tv-answer"><div class="label">THE ANSWER IS</div><div class="copy">${esc(q.answer)}</div>${s.resultOverlay?.kind==='score'?tvReactionOverlay(s,true):''}</div>`:''}
     </div></section>${s.revealed?tvScorePanel(s):tvBuzzOrderPanel(s)}</main></div>`;
   }
 
