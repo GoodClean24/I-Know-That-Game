@@ -2737,8 +2737,8 @@
     return `<div class="tv-pad tv-question-layout" data-tv-question-stage="${stage}">${headerTV()}<main class="tv-main-grid"><section class="tv-card"><div class="tv-qtop"><div class="tv-qcat">${esc(q?.category||'')}</div><div class="tv-points">1 POINT</div></div><div class="tv-qbody">${turn}<div class="tv-question" style="position:relative;">${esc(q?.question||'')}${questionOverlay}</div>
       ${s.hintsUsed.includes(1)?`<div class="tv-hint"><div class="label">HINT 1</div><div class="copy">${esc(q.hint1)}</div></div>`:''}
       ${s.hintsUsed.includes(2)?`<div class="tv-hint"><div class="label">HINT 2</div><div class="copy">${esc(q.hint2||'')}</div></div>`:''}
-      ${s.revealed?`<div class="tv-answer" style="position:relative;overflow:visible;"><div class="label">THE ANSWER IS</div><div class="copy">${esc(q.answer)}</div>${s.resultOverlay?.kind==='score'?`<div class="answer-award-slot" style="position:absolute;inset:0;display:grid;place-items:center;z-index:9;pointer-events:none;"><div class="answer-award-card" role="status"><div class="big">${esc(s.resultOverlay.big)}</div><div class="sub">${esc(s.resultOverlay.sub)}</div></div></div>`:''}</div>`:''}
-    </div></section>${s.revealed?tvScorePanel(s):tvBuzzOrderPanel(s)}</main></div>`;
+      ${s.revealed?`<div class="tv-answer"><div class="label">THE ANSWER IS</div><div class="copy">${esc(q.answer)}</div></div>`:''}
+</div>${s.resultOverlay?.kind==='score'?tvReactionOverlay(s):''}</section>${s.revealed?tvScorePanel(s):tvBuzzOrderPanel(s)}</main></div>`;
   }
 
   function fullScoreTVHtml(s){
