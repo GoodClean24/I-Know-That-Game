@@ -17,8 +17,8 @@ async function complete(){
  if(s.phase==='question'){C.resolve();return;}
  const r=s.interactiveRound;
  check(r.type==='all','correct type');
- await R.command('open',{points:3});r.deadline=Date.now()-1;await R.command('begin');
- check(doc.open&&r.deadline===0,'untimed gate');
+ await R.command('open',{points:3});
+ check(doc.open&&r.deadline===0&&r.stage==='open','untimed gate, no opening countdown');
  const ids=Object.keys(r.groups);ids.forEach((g,i)=>doc.entries[g]={value:R.correctIndex(r),pid:i?'p2':'p1',order:i+1});
  await R.command('close');check(r.stage==='revealed','all play reveal');r.awardEnd=0;
 }
@@ -29,7 +29,7 @@ async function complete(){
  await C.nextQuestion('all');await complete();const a=s.interactiveRound.index;check(!s.interactiveRound.showRules,'repeat instructions brief');await C.nextQuestion('more');check(s.interactiveRound.index!==a,'more like this new question');await R.command('instructions');check(s.interactiveRound.showRules,'show instructions again');await complete();await C.nextQuestion('trivia');check(s.phase==='question'&&s.currentQuestion.id!==first,'choose trivia');C.resolve();print('PASS manual choose, more like this, reminder toggle');
  for(let i=0;i<32;i++){await C.nextQuestion('trivia');C.resolve();}
  check(s.questionIndex>=30&&s.phase==='question','no automatic 20/30 cutoff');await C.finishGame();check(s.phase==='final','Host end');print('PASS no question-count ending, Host end');
- C.init('showdown');s=C.getState();C.resolve();await C.nextQuestion('all');check(C.hostPhaseHtml().includes('game-grid with-buzzer-sidebar'),'shared three-column host');check(C.tvHtml(s,false).includes('tv-question-layout'),'shared TV layout');await complete();check(s.teams.f1.score===3&&s.teams.f2.score===3,'Family shared points');print('PASS Family shared layout and scores');
+ C.init('showdown');s=C.getState();C.resolve();await C.nextQuestion('all');check(C.hostPhaseHtml().includes('game-grid with-buzzer-sidebar'),'shared three-column host');check(!C.hostPhaseHtml().includes('HOW TO PLAY'),'Host has no instructions');check(C.tvHtml(s,false).includes('HOW TO PLAY'),'instructions visible on TV');check(C.tvHtml(s,false).includes('tv-question-layout'),'shared TV layout');await complete();check(s.teams.f1.score===3&&s.teams.f2.score===3,'Family shared points');print('PASS Family shared layout and scores');
  await C.setTimerSeconds(45);await C.setBuzzerReadSeconds(7);C.init('showdown');check(C.getState().familyTimerSeconds===45&&C.getState().buzzerReadSeconds===7,'saved timers');print('PASS saved timer preferences');
  check(!alerts.length,'No unexpected errors');print('UNIFIED FOUNDATION TESTS PASSED');
 })().catch(e=>print('FAIL '+e.stack+' '+e.message));

@@ -11,7 +11,7 @@ const check=(b,m)=>{if(!b)throw Error(m)};
 const reset=(mode='trivia')=>{s={phase:'question',resolved:true,revealed:true,mode,players:[{id:'p1',name:'ONE',score:20},{id:'p2',name:'TWO',score:10}],teams:{f1:{name:'FAMILY ONE',score:20,members:['ONE','THREE']},f2:{name:'FAMILY TWO',score:10,members:['TWO']}},teamAssignments:{p1:'f1',p3:'f1',p2:'f2'}};};
 window.IKT_ROUNDS.install({cloud,gameCode:'TEST',view:'host',getState:()=>s,sync:async()=>{changes++},renderHost:()=>{},esc:x=>String(x),uid:()=>String(changes),cancelBuzz:()=>{},timerSeconds:()=>15,headerTV:()=>'<header>GAME</header>',tvScorePanel:()=>'<aside>SCORE</aside>'});
 const {start,command,roundQuestion,correctIndex,allReady}=window.IKT_TEST;
-const beginAll=async(points=3)=>{await command('open',{points});const r=s.interactiveRound;check(r.stage==='countdown'&&!doc.open,'five second countdown, gate closed');r.deadline=Date.now()-1;await command('begin');check(r.stage==='open'&&r.deadline===0&&doc.open,'no answer timer; gate open');};
+const beginAll=async(points=3)=>{await command('open',{points});const r=s.interactiveRound;check(r.stage==='open'&&r.deadline===0&&doc.open,'no countdown or answer timer; gate open');};
 const put=(g,v,pid='p1',order=1)=>{doc.entries[g]={value:v,pid,order}};
 const run=async()=>{
 for(const t of ['all','odd','truth','believe','leader','price','closest']){
