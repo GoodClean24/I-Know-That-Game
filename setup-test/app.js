@@ -2,13 +2,14 @@
 (() => {
   'use strict';
 
-  const BUILD = '3.1.1-staging-family-announcements-v21';
+  const BUILD = '3.1.2-staging-party-v22';
   const Q = window.IKT_QUESTIONS;
   const FIREBASE_CONFIG = window.IKT_FIREBASE_CONFIG || {};
   const params = new URLSearchParams(location.search);
   const VIEW = window.IKT_VIEW || (params.get('view') === 'tv' ? 'tv' : params.get('view') === 'player' ? 'player' : 'host');
   const GAME_CODE = 'FAMILY_MAIN_SETUP_TEST';
   const ROSTER_DOC = 'FAMILY_ROSTER_SETUP_TEST';
+  const USED_DOC = 'FAMILY_QUESTION_HISTORY_SETUP_TEST';
   const REQUESTED_CODE = GAME_CODE;
   const app = document.getElementById('app');
 
@@ -65,6 +66,26 @@
     gameDoc(code){ return this.db.collection('iktGameStates').doc(code); }
     displayDoc(code){ return this.db.collection('iktDisplays').doc(code); }
     rosterDoc(){ return this.gameDoc(ROSTER_DOC); }
+    usedDoc(){ return this.gameDoc(USED_DOC); }
+    async loadUsed(){
+      if(!this.enabled)throw new Error('Shared question history is unavailable.');
+      const snap=await this.usedDoc().get({source:'server'});
+      return new Set(snap.exists?(snap.data().usedKeys||[]):[]);
+    }
+    // Transaction prevents two sessions from claiming the same question.
+    async reserveQuestion(candidates){
+      if(!this.enabled)throw new Error('Shared question history is unavailable.');
+      if(!candidates.length)throw new Error('No unused questions remain.');
+      return this.db.runTransaction(async tx=>{
+        const ref=this.usedDoc(), snap=await tx.get(ref);
+        const used=new Set(snap.exists?(snap.data().usedKeys||[]):[]);
+        const q=candidates.find(q=>!used.has(questionKey(q)));
+        if(!q)throw new Error('No unused questions remain. Add new questions before continuing.');
+        used.add(questionKey(q));
+        tx.set(ref,{usedKeys:[...used],updatedAtMs:Date.now()},{merge:true});
+        return q.id;
+      });
+    }
     subscribeRoster(cb){
       if(!this.enabled) return () => {};
       return this.rosterDoc().onSnapshot(s => cb(s.exists ? (s.data().members || {}) : {}),
@@ -264,9 +285,43 @@
   let bootCheckResolved = false;
   let allowUncheckedStart = false;
 
-  function questionBank(mode){
-    return mode === 'showdown' ? Q.showdown : mode === 'trivia' ? [...Q.nextgen,...Q.oldschool] : Q[mode];
+  function questionKey(q){
+    return String(q?.question||'').normalize('NFKD').toLowerCase().replace(/[^a-z0-9]/g,'');
   }
+  function questionBank(mode){
+    if(!['showdown','trivia'].includes(mode))return Q[mode]||[];
+    const seen=new Set();
+    return [...Q.nextgen,...Q.oldschool,...Q.showdown].filter(q=>{
+      const key=questionKey(q);
+      if(!key||seen.has(key))return false;
+      seen.add(key);return true;
+    });
+  }
+  function mixedBank(bank,previousCategory=''){
+    const pool=[...bank];
+    for(let i=pool.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[pool[i],pool[j]]=[pool[j],pool[i]];}
+    const ordered=[];
+    while(pool.length){
+      const k=pool.findIndex(q=>q.category!==previousCategory);
+      const q=pool.splice(k<0?0:k,1)[0];
+      ordered.push(q);previousCategory=q.category;
+    }
+    return ordered;
+  }
+  // A used question is never released, even if sync subsequently fails.
+  // Existing completed V21 games cannot be reconstructed from the saved state.
+  async function reserveSlot(index, replacement=false){
+    const planned=state.questionOrder[index];
+    const future=new Set(state.questionOrder.slice(index+1));
+    const bank=questionBank(state.mode).filter(q=>!future.has(q.id)&&q.id!==state.currentQuestion?.id);
+    const candidates=mixedBank(bank,state.currentQuestion?.category||'');
+    if(!replacement){
+      const preferred=getQuestion(planned);
+      if(preferred)candidates.unshift(preferred);
+    }
+    return cloud.reserveQuestion(candidates);
+  }
+  let questionTransitionBusy=false;
   function getQuestion(id){
     for(const bank of [Q.nextgen,Q.oldschool,Q.showdown,Q.bonus,Q.omega]){
       const f=bank.find(x=>x.id===id); if(f) return f;
@@ -370,7 +425,8 @@
     state.activePlayer=null;
     state.buzzerWinnerId=null;
     state.resolution=`${p.name.toUpperCase()} −1 · ${timedOut?'TIME UP':'WRONG'}`;
-    state.resultOverlay=null; // The TV buzz-order row shows the deduction without obscuring the next turn.
+    state.resultOverlay=null;
+    state.wrongFlash={until:Date.now()+1200,label:timedOut?'TIME UP':'WRONG'};
     if(state.players.every(x=>state.attemptedPlayers.includes(x.id))){
       state.resolved=true;
       state.revealed=true;
@@ -402,6 +458,9 @@
     }
     // Make the winner announcement disappear exactly when the answer clock begins.
     const displayState=VIEW==='tv'?tvState:state;
+    if(!displayState?.wrongFlash||Date.now()>=displayState.wrongFlash.until){
+      for(const el of document.querySelectorAll('.tv-wrong-flash'))el.remove();
+    }
     if(displayState?.phase==='question'&&displayState.answerStartsAtMs&&Date.now()>=displayState.answerStartsAtMs){
       if(VIEW==='tv' && document.querySelector('.buzzer-winner-announcement'))app.innerHTML=tvHtml(displayState,false);
       if(VIEW==='host' && tvPreviewOpen && document.querySelector('#tvPreviewBody .buzzer-winner-announcement'))renderTVPreview();
@@ -528,19 +587,11 @@
     watchHostConnection();
   }
 
-  function prepareGame(){
-    const bank=questionBank(state.mode);
-    if(state.mode==='showdown'){
-      // Retain a mixture from the existing Showdown bank while the larger
-      // question database is being built. Every regular question scores 1.
-      state.questionOrder=[1,2,3,4].flatMap(points =>
-        shuffledIds(bank.filter(q=>q.points===points)).slice(0,5)
-      );
-    }else{
-      // The production banks are intentionally much larger than one game.
-      // Each individual game draws 30 unique questions at random.
-      state.questionOrder=shuffledIds(bank).slice(0,MODES[state.mode].total);
-    }
+  async function prepareGame(){
+    const used=await cloud.loadUsed();
+    const bank=questionBank(state.mode).filter(q=>!used.has(questionKey(q)));
+    if(!bank.length)throw new Error('No unused questions remain. Add new questions before starting.');
+    state.questionOrder=mixedBank(bank).slice(0,MODES[state.mode].total).map(q=>q.id);
     state.questionIndex=0;
     loadCurrentQuestion();
   }
@@ -548,6 +599,7 @@
   function loadCurrentQuestion(){
     const id=state.questionOrder[state.questionIndex];
     state.currentQuestion = getQuestion(id);
+    state.wrongFlash=null;
     state.hintsUsed=[];
     state.revealed=false;
     state.resolved=false;
@@ -582,7 +634,7 @@
     startingGame=true;
     lastSyncStatus='STARTING…';
     try{
-      prepareGame();
+      await prepareGame();
       state.phase='countdown';
       state.gameStartAtMs=Date.now()+10000;
       state.tvOverride='';
@@ -606,11 +658,23 @@
     const expected=state.gameStartAtMs;
     openingTimer=setTimeout(async()=>{
       if(state.phase!=='countdown'||state.gameStartAtMs!==expected||state.tvOverride==='join')return;
-      state.phase='question';
-      state.gameStartAtMs=null;
-      await sync();
-      // First question appears, then A5.9's built-in five-second reading gate.
-      window.IKT_HOST_BUZZER?.startRound();
+      try{
+        questionTransitionBusy=true;
+        const id=await reserveSlot(0);
+        if(state.phase!=='countdown'||state.gameStartAtMs!==expected||state.tvOverride==='join')return;
+        state.questionOrder[0]=id;
+        loadCurrentQuestion();
+        state.phase='question';
+        state.gameStartAtMs=null;
+        await sync();
+        if(lastSyncStatus==='SYNC ERROR')throw new Error(lastSyncError||'TV sync failed');
+        // First question appears, then A5.9's reading gate.
+        window.IKT_HOST_BUZZER?.startRound();
+      }catch(err){
+        state.phase='lobby';state.gameStartAtMs=null;
+        await sync();
+        alert('Question could not be safely opened: '+err.message);
+      }finally{questionTransitionBusy=false;renderHost();}
     },Math.max(0,Number(expected||0)-Date.now()));
   }
   function autoStartPhoneRound(){
@@ -761,7 +825,8 @@
     state.activeTeam=null;
     state.buzzerWinnerId=null;
     state.resolution=state.teams[team].name+(timedOut?' -1 · TIME UP':' -1 · NEXT FAMILY MAY ANSWER');
-    state.resultOverlay=null; // No full-screen hold between queued family attempts.
+    state.resultOverlay=null;
+    state.wrongFlash={until:Date.now()+1200,label:timedOut?'TIME UP':'WRONG'};
     if(Object.entries(state.teams).every(([k,t])=>!t.members.length||state.attemptedTeams.includes(k))){
       state.resolved=true;state.revealed=true;
     }
@@ -783,36 +848,38 @@
   }
 
   async function nextQuestion(){
-    if(!state.resolved || !state.revealed) return;
-    snapshotForUndo();
-    if(state.questionIndex >= state.questionOrder.length-1){
-      finishGame();
-      return;
-    }
-    state.questionIndex++;
-    loadCurrentQuestion();
-    await sync();
-    autoStartPhoneRound();
+    if(questionTransitionBusy||state.phase!=='question'||!state.resolved||!state.revealed)return;
+    if(state.questionIndex>=state.questionOrder.length-1){finishGame();return;}
+    questionTransitionBusy=true;
+    const originalState=state, next=state.questionIndex+1;
+    try{
+      const id=await reserveSlot(next);
+      if(state!==originalState||state.phase!=='question')return;
+      state.questionIndex=next;
+      state.questionOrder[next]=id;
+      history=[]; // Undo cannot return to a previous question.
+      loadCurrentQuestion();
+      await sync();
+      if(lastSyncStatus==='SYNC ERROR')throw new Error(lastSyncError||'TV sync failed');
+      autoStartPhoneRound();
+    }catch(err){alert('Could not open the next unused question: '+err.message);}
+    finally{questionTransitionBusy=false;renderHost();}
   }
   async function changeQuestion(){
-    snapshotForUndo();
-    const bank=questionBank(state.mode).filter(q=>q.id!==state.currentQuestion?.id);
-    const q=bank[Math.floor(Math.random()*bank.length)];
-    state.currentQuestion=q;
-    state.questionOrder[state.questionIndex]=q.id;
-    state.hintsUsed=[];
-    state.revealed=false;
-    state.resolved=false;
-    state.resolution='';
-    state.stealTeam=null;
-    state.resultOverlay=null;
-    state.buzzOrder=[];state.buzzerWinnerId=null;
-    window.IKT_HOST_BUZZER?.cancelRound({silent:true});
-    stopFamilyClock();
-    stopTriviaClock();state.attemptedPlayers=[];
-    if(state.mode==='showdown'){state.activeTeam=null;state.attemptedTeams=[];}
-    await sync();
-    autoStartPhoneRound();
+    if(questionTransitionBusy||state.phase!=='question'||state.resolved||state.activePlayer||state.activeTeam||state.tvOverride)return;
+    questionTransitionBusy=true;
+    const originalState=state,index=state.questionIndex;
+    try{
+      const id=await reserveSlot(index,true);
+      if(state!==originalState||state.phase!=='question')return;
+      state.questionOrder[index]=id;
+      history=[];
+      loadCurrentQuestion();
+      await sync();
+      if(lastSyncStatus==='SYNC ERROR')throw new Error(lastSyncError||'TV sync failed');
+      autoStartPhoneRound();
+    }catch(err){alert('Could not replace the question: '+err.message);}
+    finally{questionTransitionBusy=false;renderHost();}
   }
   async function toggleTvOverride(type){
     // Score and Pause are display controls, not gameplay actions, so they do
@@ -1673,7 +1740,7 @@
         ${timerSettingHtml()}
         ${buzzerReadSettingHtml()}
         <div class="sub-controls">
-          <button class="secondary" id="changeQ">↻ CHANGE QUESTION</button>
+          <button class="secondary" id="changeQ" ${questionTransitionBusy||state.phase!=='question'||state.resolved||state.activePlayer||state.activeTeam||state.tvOverride?'disabled':''}>↻ CHANGE QUESTION</button>
           <button class="secondary" id="undoBtn" ${history.length?'':'disabled'}>↶ UNDO</button>
           <button class="secondary" id="adjustScoresBtn">± ADJUST SCORES</button>
           <button class="secondary" id="showScore">${state.tvOverride==='scoreboard'?'← RETURN TO QUESTION':'▤ SHOW SCORE'}</button>
@@ -2288,6 +2355,7 @@
     });
     document.getElementById('resumeSavedGame')?.addEventListener('click',()=>{
       if(!savedGameToResume)return;
+      if(savedGameToResume.build!==BUILD){alert('This save is from an older build. Choose START NEW before playing Version 22.');return;}
       state=deepClone(savedGameToResume);
       state.code=GAME_CODE;
       history=[];
@@ -2489,7 +2557,9 @@
     else if(s.phase==='final') content=finalTVHtml(s);
     else content=connectedTVHtml(s);
 
-    return `<div class="tv-root">${content}${tvReactionOverlay(s)}<div class="tv-build-badge">BUILD ${BUILD} · ${esc(String(s.phase||'').toUpperCase())}</div></div>`;
+    const flash=s.phase==='question'&&!s.tvOverride&&s.wrongFlash?.until>Date.now()
+      ? `<div class="tv-wrong-flash"><strong>✕</strong><span>${esc(s.wrongFlash.label)}</span></div>`:'';
+    return `<div class="tv-root">${content}${tvReactionOverlay(s)}${flash}<div class="tv-build-badge">BUILD ${BUILD} · ${esc(String(s.phase||'').toUpperCase())}</div></div>`;
   }
 
   
