@@ -1,8 +1,8 @@
 app.js syntax OK
-buzzer-bridge.js syntax OK
-buzzer-timing.js syntax OK
 interactive-rounds.js syntax OK
 interactive-data.js syntax OK
+buzzer-timing.js syntax OK
+buzzer-bridge.js syntax OK
 questions.js syntax OK
 PASS all
 PASS odd
@@ -18,4 +18,6 @@ PASS popular
 PASS beat
 PASS word
 PASS ladder
+PASS All Play 20 players, custom settings, correct/pass, single award
+PASS All Play family scoring
 ALL 14 ROUND TRANSITION TESTS PASSED

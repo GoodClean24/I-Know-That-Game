@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const BUILD = '4.0-test-integration-01';
+  const BUILD = '4.0-test-integration-02';
   const Q = window.IKT_QUESTIONS;
   const FIREBASE_CONFIG = window.IKT_FIREBASE_CONFIG || {};
   const params = new URLSearchParams(location.search);
@@ -500,7 +500,7 @@
         team.members=eligible.filter(p=>state.teamAssignments[p.id]===key).map(p=>p.name);
       }
     }else{
-      state.players=eligible.slice(0,15).map(p=>({id:p.id,name:p.name,score:0}));
+      state.players=eligible.slice(0,20).map(p=>({id:p.id,name:p.name,score:0}));
     }
     renderHost();
   }
@@ -1354,8 +1354,8 @@
   function playersHtml(){
     if(state.mode==='showdown') return showdownSetupHtml();
     const eligible=rosterForMode();
-    const included=state.mode==='showdown'?eligible:eligible.slice(0,15);
-    const excluded=state.mode==='showdown'?[]:eligible.slice(15);
+    const included=state.mode==='showdown'?eligible:eligible.slice(0,20);
+    const excluded=state.mode==='showdown'?[]:eligible.slice(20);
     const enough=state.mode==='showdown'
       ? eligible.some(p=>p.team==='nextgen') && eligible.some(p=>p.team==='oldschool')
       : included.length>=1;
@@ -1372,7 +1372,7 @@
       <div class="setup-body">
         <div class="small-muted" style="margin-bottom:10px">PLAYER LINK (SAME EVERY TIME)</div>
         <div class="display-url" style="font-size:15px;margin-bottom:16px">${esc(location.origin+location.pathname.replace(/[^/]*$/,'')+'player.html')}</div>
-        ${excluded.length?`<div class="demo-note" style="margin-bottom:10px">15 MAX — ${excluded.length} NOT INCLUDED: ${excluded.map(p=>esc(p.name)).join(', ')}</div>`:''}
+        ${excluded.length?`<div class="demo-note" style="margin-bottom:10px">20 MAX — ${excluded.length} NOT INCLUDED: ${excluded.map(p=>esc(p.name)).join(', ')}</div>`:''}
         <div class="player-grid">${names||'<div class="small-muted">Waiting for players to join…</div>'}</div>
         ${timerSettingHtml()}
         ${rosterError?`<div class="demo-note">ROSTER ERROR: ${esc(rosterError)}</div>`:''}
@@ -1547,7 +1547,7 @@
       for(const p of newcomers){
         // Never reset or replace an existing player / score.
         if(state.players.some(v=>v.id===p.id))continue;
-        if(state.players.length>=15)break;
+        if(state.players.length>=20)break;
         state.players.push({id:p.id,name:p.name,score:0});
         (state.lateJoinEligibleFrom ||= {})[p.id]=state.questionIndex+1;
         joinKnownPlayingIds.add(p.id);
@@ -1668,7 +1668,6 @@
           <button class="green-btn" id="reveal" ${(state.revealed||revealLocked)?'disabled':''}>${state.revealed?'✓ ANSWER IS ON TV':revealLocked?'FINISH ANSWER FIRST':'SHOW ANSWER ON TV'}</button>
         </div>
 
-        ${state.phase==='question'&&state.resolved&&state.revealed?window.IKT_ROUNDS.menuHtml(state):''}
         ${timerSettingHtml()}
         ${buzzerReadSettingHtml()}
         <div class="sub-controls">
@@ -1705,6 +1704,7 @@
       <button class="secondary" id="passQ" ${state.resolved?'disabled':''}>PASS · NOBODY KNOWS</button>
       <div class="resolution ${state.resolved?'done':''}">${esc(state.resolution||'WAITING FOR FIRST BUZZ')}</div>
       <button class="primary next-button" id="nextQ" ${readyForNext?'':'disabled'}>NEXT QUESTION →</button>
+      ${readyForNext?window.IKT_ROUNDS.menuHtml(state):''}
       <div class="gate">${readyForNext?'Question complete.':'15-second default per player. Hints add 5 seconds. Wrong or timeout costs −1.'}</div>
       </div>
     </aside>`;
@@ -1729,6 +1729,7 @@
       <button class="secondary" id="passQ" ${state.resolved?'disabled':''}>PASS · NOBODY KNOWS</button>
       <div class="resolution ${state.resolved?'done':''}">${esc(state.resolution||'WAITING FOR FIRST BUZZ')}</div>
       <button class="primary next-button" id="nextQ" ${ready?'':'disabled'}>NEXT QUESTION →</button>
+      ${ready?window.IKT_ROUNDS.menuHtml(state):''}
       <div class="gate">${ready?'Question complete.':`Each family has one ${answerTimerSetting()}-second discussion attempt. Hints add 5 seconds while answering. A timeout costs −1.`}</div>
       </div>
     </aside>`;
@@ -2491,7 +2492,7 @@
     else if(s.phase==='final') content=finalTVHtml(s);
     else content=connectedTVHtml(s);
 
-    return `<div class="tv-root">${content}${s.phase==='question'&&!s.tvOverride?'':tvReactionOverlay(s)}<div class="tv-build-badge">BUILD ${BUILD} · ${esc(String(s.phase||'').toUpperCase())}</div></div>`;
+    return `<div class="tv-root">${content}${(s.phase==='question'&&!s.tvOverride)||(s.phase==='interactive'&&s.interactiveRound?.type==='all')?'':tvReactionOverlay(s)}<div class="tv-build-badge">BUILD ${BUILD} · ${esc(String(s.phase||'').toUpperCase())}</div></div>`;
   }
 
   
@@ -2933,7 +2934,7 @@
 
   window.IKT_ROUNDS.install({
     cloud,gameCode:GAME_CODE,view:VIEW,getState:()=>state,
-    sync,renderHost,esc,uid,finishGame,playingIds:()=>familyRoster.filter(p=>p.playing).map(p=>p.id),
+    sync,renderHost,esc,uid,finishGame,headerTV,tvScorePanel,playingIds:()=>familyRoster.filter(p=>p.playing).map(p=>p.id),
     playerId:()=>currentPlayerId,playerPlaying:()=>Boolean(myRosterEntry?.playing),
     cancelBuzz:()=>window.IKT_HOST_BUZZER?.cancelRound({silent:true}),
     timerSeconds:answerTimerSetting

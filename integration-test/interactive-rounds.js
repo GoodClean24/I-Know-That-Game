@@ -3,7 +3,7 @@
 (()=>{'use strict';
 const D=window.IKT_ROUND_DATA, names={all:'All Play',price:'Name Your Price',closest:'Closest Wins',wager:'Wager Challenge',odd:'Odd One Out',truth:'Two Truths and a Lie',believe:'Believe It or Not',leader:'Everyone vs. the Leader',phrase:'Phrase Reveal',beat:'Beat the Clock',popular:'Popular Answers',progressive:'Progressive Reveal',word:'Word Rush',ladder:'Climb the Ladder'};
 const activeTypes=['all','price','closest','wager','odd','truth','believe','leader','phrase','beat','popular','progressive','word','ladder'];
-let A,watch,liveDoc=null,phoneState=null,phoneDoc=null,busy=false,phoneBusy=false,phoneError='',lastPhoneKey='';
+let A,watch,liveDoc=null,phoneState=null,phoneDoc=null,busy=false,phoneBusy=false,phoneError='',lastPhoneKey='',menuOpen=false,allDraft=null;
 const E=x=>A.esc(x),S=()=>A.getState(),R=()=>S().interactiveRound, entryRef=()=>A.cloud.gameDoc(A.gameCode+'_ENTRIES'),score=(s,g)=>s.mode==='showdown'?s.teams[g]?.score:s.players.find(x=>x.id===g)?.score;
 const groupMap=s=>s.mode==='showdown'?Object.fromEntries(Object.entries(s.teamAssignments||{}).filter(([id,g])=>s.teams[g]?.members?.length&&(!A.playingIds||A.playingIds().includes(id)))):Object.fromEntries(s.players.map(p=>[p.id,p.id]));
 const groups=s=>Object.fromEntries([...new Set(Object.values(groupMap(s)))].map(g=>[g,s.mode==='showdown'?s.teams[g].name:s.players.find(x=>x.id===g).name]));
@@ -24,12 +24,12 @@ function choices(r){const q=roundQuestion(r);return r.type==='all'?q[2]:r.type==
 function answer(r){const q=roundQuestion(r);switch(r.type){case 'all':return q[2][q[3]];case 'price':case 'closest':return fmt(r,q[4]);case 'wager':case 'phrase':return q[2];case 'odd':case 'truth':case 'believe':case 'leader':return q[3][q[4]];case 'popular':return q[2].map(x=>x[0]).join(' · ');case 'progressive':return q[2];case 'beat':return q[3];case 'word':return q[1];case 'ladder':return q[3][q[4]];}}
 const correctIndex=r=>r.type==='all'?roundQuestion(r)[3]:roundQuestion(r)[4];
 const label=(r,g)=>r.groups[g]||g;
-function apply(s,r,g,delta){if(!delta)return;const v=s.mode==='showdown'?s.teams[g]:s.players.find(p=>p.id===g);if(v){v.score+=delta;r.awards[g]=(r.awards[g]||0)+delta;}}
+function apply(s,r,g,delta){if(!delta)return;const v=s.mode==='showdown'?s.teams[g]:s.players.find(p=>p.id===g);if(v){v.score=(Number(v.score)||0)+delta;r.awards[g]=(r.awards[g]||0)+delta;}}
 function awardEntries(s,r,entries){
  if(num(r.type)){const actual=roundQuestion(r)[4], valid=Object.entries(entries).filter(([,e])=>typeof e.value==='number');const min=Math.min(...valid.map(([,e])=>Math.abs(e.value-actual)));for(const [g,e] of valid)if(Math.abs(e.value-actual)===min)apply(s,r,g,r.points+(e.value===actual?1:0));}
  else for(const [g,e] of Object.entries(entries)){if(e.value===correctIndex(r))apply(s,r,g,r.points);else if(r.type==='leader'&&g===r.leader&&e.value!=='PASS')apply(s,r,g,-5);}
 }
-function menuHtml(s){return `<section class="ikt-round-menu"><label for="iktRoundType">HOST SPECIAL ROUNDS</label><select id="iktRoundType">${activeTypes.filter(t=>t!=='word'||s.mode==='showdown').map(t=>`<option value="${t}">${E(names[t])}</option>`).join('')}</select><button class="primary" id="iktRoundStart">PREPARE ROUND</button><button class="secondary" id="iktEndGame">END GAME</button></section>`;}
+function menuHtml(s){return `<button class="secondary ikt-special-toggle" id="iktSpecialToggle" aria-expanded="${menuOpen}">SPECIAL ROUNDS ${menuOpen?'−':'+'}</button>${menuOpen?`<div class="ikt-round-menu"><label for="iktRoundType">SELECT A ROUND</label><select id="iktRoundType">${activeTypes.filter(t=>t!=='word'||s.mode==='showdown').map(t=>`<option value="${t}">${E(names[t])}</option>`).join('')}</select><button class="primary" id="iktRoundStart">PREPARE ROUND</button><button class="secondary" id="iktEndGame">END GAME</button></div>`:''}`;}
 function watchEntries(){if(watch||!A.cloud.enabled)return;watch=entryRef().onSnapshot(x=>{liveDoc=x.exists?x.data():null;if(A.view==='host'&&S().phase==='interactive'){A.renderHost();const r=R();if(!busy&&liveDoc?.roundId===r.id&&liveDoc.gate===r.gate&&liveDoc.open&&ordered(liveDoc.entries||{}).length){if(['buzz','volunteer'].includes(liveDoc.kind)&&r.stage==='open')void command('close');else if(liveDoc.kind==='letter'&&r.stage==='letter')void command('letter');else if(liveDoc.kind==='ladder-answer'&&r.stage==='answering')void command('ladder-answer');else if(liveDoc.kind==='decision'&&r.stage==='decision')void command('ladder-decision');}}},err=>console.warn('Test entry sync:',err));}
 async function setEntryGate(r,open,kind='normal',eligible=null){if(!A.cloud.enabled)throw Error('Connect Firebase to use phones.');await entryRef().set({roundId:r.id,gate:r.gate,open,kind,eligible:eligible||r.eligible,groups:r.groups,bounds:r.bounds||{},optionCount:multi(r.type)?choices(r).length:0,letters:r.letters||[],hidden:r.hidden||[],type:r.type,entries:{},seq:0,allowed:r.allowed||null});}
 async function openGate(r,kind='normal',eligible=null){r.gate=(r.gate||0)+1;await setEntryGate(r,true,kind,eligible);r.stage='open';r.entries={};}
@@ -40,6 +40,8 @@ async function start(type){
  if(!A.cloud.enabled)throw Error('Connect Firebase first.');
  const gs=groups(s),eligible=groupMap(s);if(!Object.keys(gs).length)throw Error('No contestants.');
  const r={type,id:A.uid()+'_'+Date.now(),index:choose(type,s),gate:0,stage:'preview',groups:gs,eligible,bounds:{},entries:{},awards:{},points:3,level:0,deadline:0,queue:[],locked:[],letters:[],hits:[],strikes:{},active:null,history:[],count:0};
+ if(type==='all'){r.seconds=A.timerSeconds();r.points=3;allDraft={seconds:r.seconds,points:r.points};}
+ menuOpen=false;
  if(type==='word'&&s.mode!=='showdown')throw Error('Word Rush is Family Showdown only.');
  if(type==='leader'){const top=Object.keys(gs).sort((a,b)=>score(s,b)-score(s,a));if(top.length<2||score(s,top[0])===score(s,top[1]))throw Error('Requires a sole leader.');r.leader=top[0];r.points=5;}
  if(type==='wager')r.bounds=Object.fromEntries(Object.keys(gs).map(g=>[g,Math.max(1,score(s,g)||0)]));
@@ -69,6 +71,7 @@ async function command(action,info){
   if(action==='return'&&r.stage==='revealed'){s.phase='question';s.interactiveRound=null;await A.sync();return;}
   if(action==='cancel'&&r.stage==='preview'){s.phase='question';s.interactiveRound=null;await A.sync();return;}
   if(action==='open'&&['preview','retry'].includes(r.stage)){
+   if(r.type==='all'){r.seconds=Math.max(5,Math.min(120,Number(info?.seconds??r.seconds)||15));r.points=Math.max(1,Math.min(20,Number(info?.points??r.points)||3));r.seconds=Math.round(r.seconds);r.points=Math.round(r.points);}
    if(['phrase','beat','popular','progressive','ladder'].includes(r.type)){
     const elig=Object.fromEntries(Object.entries(r.eligible).filter(([,g])=>!r.locked.includes(g)));
     await openGate(r,'buzz',elig);
@@ -76,8 +79,10 @@ async function command(action,info){
     r.family=info||r.family;const eligible=Object.fromEntries(Object.entries(r.eligible).filter(([,g])=>g===r.family));if(Object.keys(eligible).length<2)throw Error('Word Rush requires two or more phones in this family.');
     await openGate(r,'volunteer',eligible);
    }else await openGate(r);
+   if(r.type==='all')r.deadline=Date.now()+r.seconds*1000;
   }else if(action==='close'&&r.stage==='open'){
    r.entries=await closeGate(r);
+   if(r.type==='all')r.deadline=0;
    if(r.type==='wager'){r.queue=ordered(r.entries);wagerAdvance(r);}
    else if(['phrase','beat','popular','progressive','ladder','word'].includes(r.type)){
     const g=ordered(r.entries)[0];if(!g){r.stage='retry';}
@@ -88,7 +93,11 @@ async function command(action,info){
   }else if(action==='guesses'&&r.stage==='closed')r.stage='guesses';
   else if(action==='reveal'&&['closed','guesses','resolved'].includes(r.stage)){
    if(num(r.type)&&r.stage!=='guesses')throw Error('Show guesses first.');
-   if(num(r.type)||['all','odd','truth','believe','leader'].includes(r.type))awardEntries(s,r,r.entries);
+   if(r.type==='all'){
+    // Score only once from the atomic close snapshot, including choice index 0.
+    if(!r.scored){for(const [g,e] of Object.entries(r.entries||{})){if(Object.prototype.hasOwnProperty.call(r.groups,g)&&Number.isInteger(e.value)&&e.value===correctIndex(r))apply(s,r,g,r.points);}r.scored=true;}
+    r.awardStart=Date.now()+2000;r.awardEnd=r.awardStart+2500;
+   }else if(num(r.type)||['odd','truth','believe','leader'].includes(r.type))awardEntries(s,r,r.entries);
    finish(r);
   }else if(action==='letter'&&r.stage==='letter'){
    const entries=await closeGate(r);const chosen=Object.values(entries)[0]?.value;
@@ -130,6 +139,7 @@ async function command(action,info){
 }
 function tick(){if(A?.view!=='host'||busy||S().phase!=='interactive')return;const r=R();if(!r?.deadline||Date.now()<r.deadline)return;
  if(r.stage==='announce'){busy=true;r.stage='answering';r.deadline=Date.now()+(r.type==='beat'?60:A.timerSeconds())*1000;Promise.resolve(r.type==='ladder'?ladderGate(r,'ladder-answer'):null).then(()=>A.sync()).catch(e=>alert(e.message)).finally(()=>busy=false);}
+ else if(r.stage==='open'&&r.type==='all')void command('close');
  else if(r.stage==='answering')void command('timeout');
  else if(r.stage==='letter')void command('letter');
 }
@@ -165,10 +175,30 @@ function showQuestion(r,host=false){
  if(r.stage==='revealed'||host)result+=`<div class="ikt-answer">${host?'HOST ANSWER':'CORRECT ANSWER'}: ${E(answer(r))}</div>`;
  return result;
 }
-function hostHtml(s){const r=s.interactiveRound;if(!r)return 'Round data missing.';const entries=inputEntries(r);
+function allRules(r,s){return [
+ s.mode==='showdown'?'Discuss with your family. Only one answer per family counts.':'Everyone can answer. Speed does not matter.',
+ 'You have '+r.seconds+' seconds. Choose A, B, C or D on your phone, or select PASS.',
+ 'Every correct '+(s.mode==='showdown'?'family':'player')+' earns '+r.points+' point'+(r.points===1?'':'s')+'. Incorrect answers and passes earn 0.'
+];}
+function allHost(s,r){
+ const entries=r.stage==='open'?inputEntries(r):r.entries||{};
+ const locked=Object.keys(entries).length,total=Object.keys(r.groups).length;
+ const rules=allRules(r,s),st=r.stage;
+ const summary=st==='preview'?'WAITING TO START':st==='open'?'ENTRIES OPEN':st==='closed'?'ENTRIES CLOSED':'ROUND COMPLETE';
+ const setup=st==='preview'?`<div class="ikt-all-setup"><label>ANSWER TIMER <select id="iktAllSeconds">${Array.from({length:24},(_,i)=>(i+1)*5).map(n=>`<option value="${n}" ${n===(allDraft?.seconds??r.seconds)?'selected':''}>${n} seconds</option>`).join('')}</select></label><label>POINTS PER CORRECT ANSWER <select id="iktAllPoints">${Array.from({length:20},(_,i)=>i+1).map(n=>`<option value="${n}" ${n===(allDraft?.points??r.points)?'selected':''}>${n}</option>`).join('')}</select></label></div><div class="ikt-controls"><button class="primary" data-ikt-command="open">START ROUND · OPEN ENTRIES</button>${btn('cancel','CANCEL ROUND')}</div>`:st==='open'?`<div class="ikt-controls"><button class="primary" data-ikt-command="close">CLOSE ENTRIES</button></div>`:st==='closed'?`<button class="green-btn" data-ikt-command="reveal">SHOW ANSWER &amp; AWARD POINTS</button>`:`<button class="primary" data-ikt-command="return" data-ikt-enable-at="${r.awardEnd||0}" ${Date.now()<(r.awardEnd||0)?'disabled':''}>RETURN TO REGULAR GAME</button>`;
+ return `<div class="ikt-host-round ikt-all-host"><section class="question-panel"><div class="qtop"><div class="qcat">ALL PLAY · ${E(s.mode==='showdown'?'FAMILY SHOWDOWN':'TRIVIA')}</div><div class="qpts">${r.points} POINTS</div></div><div class="qcard"><div class="turn-banner">${summary}</div>${st==='preview'?`<div class="ikt-all-rules"><h2>HOW TO PLAY</h2><ol>${rules.map(x=>`<li>${E(x)}</li>`).join('')}</ol></div>`:''}${st==='open'?`<div class="family-clock"><span>ANSWER TIME</span><strong data-ikt-clock="${r.deadline}"></strong></div>`:''}<div class="qtext">${E(question(r))}</div><div class="ikt-options">${choices(r).map((c,i)=>`<div class="${st==='revealed'&&i===correctIndex(r)?'ikt-choice-correct':''}">${E('ABCD'[i]+'. '+c)}</div>`).join('')}</div><div class="host-private"><div class="host-answer"><div class="private-label">ANSWER · HOST ONLY</div><div class="private-answer">${E(answer(r))}</div></div></div></div>${setup}</section><aside class="score-control"><h3>ENTRIES · ${locked} / ${total} LOCKED</h3><div class="ikt-entry ikt-entry-head"><b>NAME</b><span>ENTRY</span><strong>POINTS</strong></div>${Object.keys(r.groups).map(g=>`<div class="ikt-entry ${st==='revealed'&&r.awards[g]>0?'ikt-entry-won':''}"><b>${E(r.groups[g])}</b><span>${entries[g]?E(fmt(r,entries[g].value)):st==='open'||st==='preview'?'Waiting':'No entry'}</span><strong>${score(s,g)} pts${st==='revealed'&&r.awards[g]>0?`<small>+${r.awards[g]}</small>`:''}</strong></div>`).join('')}</aside></div>`;
+}
+function allTV(s,r){
+ const st=r.stage, count=Object.keys(r.groups).length, awards=Object.entries(r.awards||{}), isFamily=s.mode==='showdown';
+ const rules=allRules(r,s);
+ const overlay=st==='revealed'?`<div class="result-overlay ikt-all-result" data-ikt-show-from="${r.awardStart||0}" data-ikt-show-until="${r.awardEnd||0}" style="display:${Date.now()>=(r.awardStart||0)&&Date.now()<(r.awardEnd||0)?'grid':'none'}"><div class="result-card score"><div class="big">${awards.length?'POINTS AWARDED':'NO POINTS'}</div><div class="sub ikt-award-winners" style="--winner-columns:${awards.length>10?3:awards.length>4?2:1}">${awards.length?awards.map(([g,n])=>`<div>${E(label(r,g))} · +${n} POINTS</div>`).join(''):'NO POINTS AWARDED'}</div></div></div>`:'';
+ const body=st==='preview'?`<div class="ikt-all-tv-rules"><h2>HOW TO PLAY</h2><ol>${rules.map(x=>`<li>${E(x)}</li>`).join('')}</ol><div class="turn-banner">WAIT FOR THE HOST TO START</div></div>`:`<div class="turn-banner">${st==='open'?'EVERYONE ANSWERS ON THEIR PHONE':st==='closed'?'ANSWERS LOCKED':'ALL PLAY RESULTS'}</div>${st==='open'?`<div class="family-clock tv-family-clock tv-answer-clock"><span>ANSWER TIME</span><strong data-ikt-clock="${r.deadline}"></strong></div>`:''}<div class="tv-question">${E(question(r))}</div><div class="ikt-all-tv-options">${choices(r).map((c,i)=>`<div class="${st==='revealed'&&i===correctIndex(r)?'ikt-choice-correct':''}">${E('ABCD'[i]+'. '+c)}</div>`).join('')}</div>${st==='revealed'?`<div class="tv-answer"><div class="label">THE ANSWER IS</div><div class="copy">${E(answer(r))}</div></div>`:''}`;
+ return `<div class="tv-pad tv-question-layout ikt-all-layout ${count>10?'ikt-twenty':''}">${A.headerTV()}<main class="tv-main-grid"><section class="tv-card"><div class="tv-qtop"><div class="tv-qcat">ALL PLAY · ${isFamily?'FAMILY SHOWDOWN':'TRIVIA'}</div><div class="tv-points">${r.points} POINTS</div></div><div class="tv-qbody">${body}</div>${overlay}</section>${A.tvScorePanel(s)}</main></div>`;
+}
+function hostHtml(s){const r=s.interactiveRound;if(!r)return 'Round data missing.';if(r.type==='all')return allHost(s,r);const entries=inputEntries(r);
  return `<div class="ikt-host-round"><section><h1>${E(names[r.type])} · TEST MODE</h1>${showQuestion(r,true)}<p>${E(r.stage.toUpperCase())} ${r.active?' · '+E(announced(r)):''}</p>${r.deadline?`<strong data-ikt-clock="${r.deadline}"></strong>`:''}<div class="ikt-controls">${controls(s,r)}</div></section><aside><h3>ENTRIES</h3>${Object.keys(r.groups).map(g=>`<div class="ikt-entry"><b>${E(r.groups[g])}</b><span>${entries[g]?E(fmt(r,entries[g].value)):'Waiting'}</span><strong>${score(s,g)} pts</strong></div>`).join('')}</aside></div>`;
 }
-function tvHtml(s){const r=s.interactiveRound;if(!r)return '<div>Waiting</div>';let text=r.stage==='open'?'ENTER ON YOUR PHONE':r.stage==='announce'?announced(r)+' — YOUR TURN':r.stage==='answering'?announced(r):r.type==='word'&&r.stage==='ready'?label(r,r.family)+' · CLUE GIVER READY':r.stage==='revealed'?'RESULTS':r.stage==='vote'?'ROOM VOTE':'';
+function tvHtml(s){const r=s.interactiveRound;if(!r)return '<div>Waiting</div>';if(r.type==='all')return allTV(s,r);let text=r.stage==='open'?'ENTER ON YOUR PHONE':r.stage==='announce'?announced(r)+' — YOUR TURN':r.stage==='answering'?announced(r):r.type==='word'&&r.stage==='ready'?label(r,r.family)+' · CLUE GIVER READY':r.stage==='revealed'?'RESULTS':r.stage==='vote'?'ROOM VOTE':'';
  return `<div class="ikt-tv-round"><div class="ikt-tv-heading">${E(names[r.type].toUpperCase())} · ${s.mode==='showdown'?'FAMILY SHOWDOWN':'TRIVIA'} · TEST MODE</div><div class="ikt-round-status">${E(text)}</div>${r.deadline?`<div class="ikt-round-clock" data-ikt-clock="${r.deadline}"></div>`:''}${showQuestion(r)}${r.stage==='revealed'&&Object.keys(r.awards).length?`<div class="ikt-award">${Object.entries(r.awards).map(([g,p])=>`<div>${E(label(r,g))} · ${p>0?'+':''}${p} POINTS</div>`).join('')}</div>`:''}${num(r.type)&&['guesses','revealed'].includes(r.stage)?`<div class="ikt-guess-grid">${Object.entries(r.entries).map(([g,e])=>`<div class="${r.awards[g]>0?'won':''}"><b>${E(label(r,g))}</b><strong>${E(fmt(r,e.value))}</strong>${r.stage==='revealed'&&r.awards[g]>0&&e.value!=='PASS'?`<small>${E(fmt(r,Math.abs(e.value-roundQuestion(r)[4])))} away</small>`:''}</div>`).join('')}</div>`:''}${r.flash>Date.now()?`<div class="ikt-strikes" data-ikt-flash="${r.flash}">${'✕'.repeat(r.flashCount||1)}</div>`:''}</div>`;
 }
 async function submit(value){if(phoneBusy)return;const r=phoneState?.interactiveRound,d=phoneDoc,pid=A.playerId();if(!r||!d||!A.playerPlaying())return;phoneBusy=true;phoneError='';
@@ -192,7 +222,9 @@ function paintPhone(force=false){
  const key=JSON.stringify([r.id,r.gate,r.stage,r.index,r.active,r.clueGiver,r.hidden,r.hint,d?.open,entry,phoneBusy,phoneError,own,score(s,own)]);
  if(!force&&lastPhoneKey===key)return;lastPhoneKey=key;
  let inner='<p>Wait for the Host.</p>';
- if(r.type==='word'&&r.clueGiver===pid&&r.stage==='answering')inner=`<h1>${E(answer(r))}</h1><p>Give clues without saying the word.</p>`;
+ if(r.type==='all'&&r.stage==='revealed')inner=`<h2>${r.awards?.[own]>0?'CORRECT! · +'+r.awards[own]+' POINTS':'ROUND COMPLETE · 0 POINTS'}</h2><p>Correct answer: ${E(answer(r))}</p>`;
+ else if(r.type==='all'&&r.stage==='preview')inner='<h2>GET READY</h2><p>When the Host starts, choose your answer on this phone.</p>';
+ else if(r.type==='word'&&r.clueGiver===pid&&r.stage==='answering')inner=`<h1>${E(answer(r))}</h1><p>Give clues without saying the word.</p>`;
  else if(entry)inner=`<h2>${entry.value==='PASS'?'PASSED':'LOCKED IN'}</h2><p>Waiting for Host</p>`;
  else if(match&&d.open&&group){
   if(['buzz','volunteer'].includes(d.kind))inner='<button data-ikt-phone="BUZZ">BUZZ!</button>';
@@ -209,7 +241,11 @@ function paintPhone(force=false){
  panel.querySelector('#iktSubmitNumber')?.addEventListener('click',()=>{const x=panel.querySelector('#iktPhoneNumber').value;if(x.trim()===''||!Number.isFinite(Number(x))){phoneError='Enter a number.';paintPhone(true);return;}submit(r.type==='wager'?Number(x):Math.round(Number(x)*100));});
 }
 function playerStart(){if(!A.cloud.enabled)return;A.cloud.subscribeGame(A.gameCode,s=>{phoneState=s;paintPhone();});entryRef().onSnapshot(x=>{phoneDoc=x.exists?x.data():null;paintPhone();});setInterval(paintPhone,500);}
-function bindHost(){document.getElementById('iktRoundStart')?.addEventListener('click',()=>{const t=document.getElementById('iktRoundType').value;start(t).catch(e=>alert(e.message));});document.getElementById('iktEndGame')?.addEventListener('click',()=>{if(confirm('End the practice game and show winners?'))A.finishGame();});document.querySelectorAll('[data-ikt-command]').forEach(b=>b.onclick=()=>{const a=b.dataset.iktCommand,r=R();if(r?.type==='word'&&a==='open') {r.seconds=Math.max(10,Math.min(120,Number(document.getElementById('iktWordSecs')?.value)||60));}command(a,b.dataset.info||(a==='age'?document.getElementById('iktAge')?.value:document.getElementById('iktFamily')?.value));});}
-function install(api){A=api;setInterval(()=>{if(A.view==='host'&&!busy&&S().phase==='interactive'){const r=R();if(liveDoc?.roundId===r.id&&liveDoc.gate===r.gate&&liveDoc.open&&ordered(liveDoc.entries||{}).length){const k=liveDoc.kind;if(['buzz','volunteer'].includes(k)&&r.stage==='open')void command('close');else if(k==='letter'&&r.stage==='letter')void command('letter');else if(k==='ladder-answer'&&r.stage==='answering')void command('ladder-answer');else if(k==='decision'&&r.stage==='decision')void command('ladder-decision');}}tick();document.querySelectorAll('[data-ikt-clock]').forEach(e=>e.textContent=Math.max(0,Math.ceil((Number(e.dataset.iktClock)-Date.now())/1000))+'s');document.querySelectorAll('[data-ikt-flash]').forEach(e=>{if(Date.now()>=Number(e.dataset.iktFlash))e.remove();});},200);}
+function bindHost(){
+ document.getElementById('iktSpecialToggle')?.addEventListener('click',()=>{menuOpen=!menuOpen;A.renderHost();});
+ document.getElementById('iktAllSeconds')?.addEventListener('change',e=>{allDraft={...allDraft,seconds:Number(e.target.value)};if(R()?.type==='all'){R().seconds=allDraft.seconds;A.sync();}});
+ document.getElementById('iktAllPoints')?.addEventListener('change',e=>{allDraft={...allDraft,points:Number(e.target.value)};if(R()?.type==='all'){R().points=allDraft.points;A.sync();}});
+ document.getElementById('iktRoundStart')?.addEventListener('click',()=>{const t=document.getElementById('iktRoundType').value;start(t).catch(e=>alert(e.message));});document.getElementById('iktEndGame')?.addEventListener('click',()=>{if(confirm('End the practice game and show winners?'))A.finishGame();});document.querySelectorAll('[data-ikt-command]').forEach(b=>b.onclick=()=>{const a=b.dataset.iktCommand,r=R();if(r?.type==='word'&&a==='open') {r.seconds=Math.max(10,Math.min(120,Number(document.getElementById('iktWordSecs')?.value)||60));}command(a,r?.type==='all'&&a==='open'?{seconds:document.getElementById('iktAllSeconds')?.value,points:document.getElementById('iktAllPoints')?.value}:b.dataset.info||(a==='age'?document.getElementById('iktAge')?.value:document.getElementById('iktFamily')?.value));});}
+function install(api){A=api;setInterval(()=>{if(A.view==='host'&&!busy&&S().phase==='interactive'){const r=R();if(liveDoc?.roundId===r.id&&liveDoc.gate===r.gate&&liveDoc.open&&ordered(liveDoc.entries||{}).length){const k=liveDoc.kind;if(['buzz','volunteer'].includes(k)&&r.stage==='open')void command('close');else if(k==='letter'&&r.stage==='letter')void command('letter');else if(k==='ladder-answer'&&r.stage==='answering')void command('ladder-answer');else if(k==='decision'&&r.stage==='decision')void command('ladder-decision');}}tick();document.querySelectorAll('[data-ikt-show-from]').forEach(e=>{e.style.display=Date.now()>=Number(e.dataset.iktShowFrom)&&Date.now()<Number(e.dataset.iktShowUntil)?'grid':'none';});document.querySelectorAll('[data-ikt-enable-at]').forEach(e=>{if(Date.now()>=Number(e.dataset.iktEnableAt))e.disabled=false;});document.querySelectorAll('[data-ikt-clock]').forEach(e=>e.textContent=Math.max(0,Math.ceil((Number(e.dataset.iktClock)-Date.now())/1000))+'s');document.querySelectorAll('[data-ikt-flash]').forEach(e=>{if(Date.now()>=Number(e.dataset.iktFlash))e.remove();});},200);}
 window.IKT_ROUNDS={install,menuHtml,hostHtml,tvHtml,bindHost,playerStart,resume:watchEntries};
 })();
