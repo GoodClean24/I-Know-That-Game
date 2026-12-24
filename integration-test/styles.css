@@ -1527,3 +1527,23 @@ body.ikt-interactive-phone #iktInteractivePhone{display:flex;min-height:100dvh;b
 /* Match the standard Trivia result card; only multiple winners need a compact grid. */
 .ikt-multi-awards .big{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:8px 18px;font-size:clamp(16px,2.2vw,32px);overflow-wrap:anywhere}
 .ikt-multi-awards{width:min(90%,900px);max-width:96%}
+
+/* Phrase Reveal TV: inherits the actual trivia header, card, typography and score panel. */
+.phrase-tv-layout .tv-qbody.phrase-tv-body{display:flex;flex-direction:column;justify-content:center;align-items:stretch;gap:clamp(10px,2vh,22px);text-align:center;min-height:0}
+.phrase-tv-layout .tv-question{font-size:clamp(26px,3vw,55px);text-transform:uppercase;line-height:1.16;margin:0;padding:0;}
+.phrase-status{color:var(--teal,#78d8ce);font-weight:900;font-size:clamp(15px,1.65vw,30px);text-align:center;display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap}
+.phrase-clock{color:#ffe8aa;border:1px solid var(--gold,#e0ca8c);padding:5px 12px;border-radius:9px;font-variant-numeric:tabular-nums;}
+.phrase-board{display:flex;flex-wrap:wrap;align-content:center;justify-content:center;gap:clamp(10px,1.7vw,27px);padding:8px 0}
+.phrase-word{display:inline-flex;flex:none;align-items:center;gap:clamp(3px,.38vw,7px);}
+.phrase-tile{display:grid;place-items:center;width:clamp(21px,2.5vw,46px);height:clamp(32px,3.4vw,60px);border:2px solid var(--gold,#e0ca8c);border-radius:5px;background:#102d37;color:#fff8e9;font-size:clamp(19px,2.25vw,42px);font-weight:1000;box-sizing:border-box;}
+.phrase-tile.hidden-letter{background:#10232c;border-color:#76928f;border-bottom:3px solid var(--gold,#e0ca8c)}
+.phrase-tile.shown{background:#153c38;}
+.phrase-punctuation{font-size:clamp(19px,2vw,36px);font-weight:900;color:#ffe8aa;}
+.phrase-used{color:#9ddacc;font-weight:800;font-size:clamp(12px,1.35vw,22px);letter-spacing:.04em;overflow-wrap:anywhere;}
+.phrase-tv-layout .tv-answer{padding:9px}
+.phrase-tv-layout .tv-answer .copy{font-size:clamp(22px,2.5vw,43px);line-height:1.1}
+.phrase-award{font-size:clamp(18px,2vw,34px);font-weight:1000;color:#ffe8aa;background:#102d37;border:2px solid #52bdb5;padding:10px 14px;border-radius:12px;align-self:center;}
+.phrase-wrong{position:absolute;inset:0;display:grid;place-items:center;z-index:10;pointer-events:none;}
+.phrase-wrong-card{display:grid;place-items:center;background:#27100f;color:#fd5754;border:3px solid #fd5754;border-radius:18px;padding:8px 25px;font-weight:1000;font-size:clamp(75px,12vw,190px);line-height:1;}
+.phrase-wrong-card small{font-size:clamp(18px,2vw,38px);letter-spacing:.12em;}
+@media(max-height:790px){.phrase-tv-layout .tv-qbody.phrase-tv-body{gap:9px}.phrase-board{gap:18px;padding:3px}.phrase-tile{height:clamp(27px,3.2vw,48px)}}

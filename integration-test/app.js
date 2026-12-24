@@ -2,13 +2,13 @@
 (() => {
   'use strict';
 
-  const BUILD = '4.1-unified-test-06';
+  const BUILD = '4.2-phrase-test-01';
   const Q = window.IKT_QUESTIONS;
   const FIREBASE_CONFIG = window.IKT_FIREBASE_CONFIG || {};
   const params = new URLSearchParams(location.search);
   const VIEW = window.IKT_VIEW || (params.get('view') === 'tv' ? 'tv' : params.get('view') === 'player' ? 'player' : 'host');
-  const GAME_CODE = 'IKT_INTEGRATION_TEST_GAME_01';
-  const ROSTER_DOC = 'IKT_INTEGRATION_TEST_ROSTER_01';
+  const GAME_CODE = 'IKT_PHRASE_TEST_GAME_01';
+  const ROSTER_DOC = 'IKT_PHRASE_TEST_ROSTER_01';
   const REQUESTED_CODE = GAME_CODE;
   const app = document.getElementById('app');
 
@@ -191,14 +191,14 @@
   const cloud = new Cloud();
 
   function timerPrefs(){
-    try{const p=JSON.parse(localStorage.getItem('ikt-unified-test-timers')||'{}');return {
+    try{const p=JSON.parse(localStorage.getItem('ikt-phrase-test-timers')||'{}');return {
       familyTimerSeconds:Number.isInteger(p.familyTimerSeconds)&&p.familyTimerSeconds>=5&&p.familyTimerSeconds<=120?p.familyTimerSeconds:30,
       triviaTimerSeconds:Number.isInteger(p.triviaTimerSeconds)&&p.triviaTimerSeconds>=5&&p.triviaTimerSeconds<=120?p.triviaTimerSeconds:15,
       buzzerReadSeconds:Number.isInteger(p.buzzerReadSeconds)&&p.buzzerReadSeconds>=1&&p.buzzerReadSeconds<=10?p.buzzerReadSeconds:5
     };}catch{return {familyTimerSeconds:30,triviaTimerSeconds:15,buzzerReadSeconds:5};}
   }
   function saveTimerPrefs(){
-    try{localStorage.setItem('ikt-unified-test-timers',JSON.stringify({familyTimerSeconds:state.familyTimerSeconds,triviaTimerSeconds:state.triviaTimerSeconds,buzzerReadSeconds:state.buzzerReadSeconds}));}catch{}
+    try{localStorage.setItem('ikt-phrase-test-timers',JSON.stringify({familyTimerSeconds:state.familyTimerSeconds,triviaTimerSeconds:state.triviaTimerSeconds,buzzerReadSeconds:state.buzzerReadSeconds}));}catch{}
   }
   function initialState(){
     return {
@@ -805,7 +805,7 @@
   function availableQuestionTypes(){
     const types=[];
     if(questionBank(state.mode).some(q=>!(state.testSeen||[]).includes(q.id)))types.push('trivia');
-    if(window.IKT_ROUNDS.hasMore('all',state))types.push('all');
+    if(window.IKT_ROUNDS.hasMore('phrase',state))types.push('phrase');
     return types;
   }
   function previousType(){return state.phase==='interactive'?state.interactiveRound?.type||'trivia':'trivia';}
@@ -818,7 +818,7 @@
     const past=state.mixHistory?.length?state.mixHistory:['trivia'];
     const type=force==='more'?previousType():force==='auto'?mixChoice(past,available):force;
     if(!available.includes(type)){
-      alert('No unused '+(type==='all'?'All Play':'trivia')+' demo questions remain. Choose another type or end the practice game.');
+      alert('No unused '+(type==='phrase'?'Phrase Reveal':'trivia')+' demo questions remain. Choose another type or end the practice game.');
       return;
     }
     advancingMixed=true;const before=deepClone(state);snapshotForUndo();
@@ -826,9 +826,9 @@
       state.questionIndex=(Number(state.questionIndex)||0)+1;
       state.mixHistory=[...past,type];
       state.tvOverride='';state.resultOverlay=null;
-      if(type==='all'){
+      if(type==='phrase'){
         state.questionOrder[state.questionIndex]=null;
-        await window.IKT_ROUNDS.startNext('all',{autoStart:force==='more'});
+        await window.IKT_ROUNDS.startNext('phrase',{autoStart:false});
       }else{
         const pool=questionBank(state.mode).filter(q=>!(state.testSeen||[]).includes(q.id));
         state.questionOrder[state.questionIndex]=shuffledIds(pool)[0];
@@ -2861,8 +2861,8 @@
   /* PLAYER REGISTRATION: permanent URL, browser-remembered identity. */
   function playerStorageId(){
     try{
-      let id=localStorage.getItem('ikt-integration-test-player-id');
-      if(!id){id=uid()+'_'+uid();localStorage.setItem('ikt-integration-test-player-id',id);}
+      let id=localStorage.getItem('ikt-phrase-test-player-id');
+      if(!id){id=uid()+'_'+uid();localStorage.setItem('ikt-phrase-test-player-id',id);}
       return id;
     }catch(e){ return null; }
   }
@@ -2877,8 +2877,8 @@
   let playerBusy=false;
   function loadPlayerDraft(){
     try {
-      playerDraftName=localStorage.getItem('ikt-integration-test-player-name')||localStorage.getItem('ikt-family-player-name-setup-test')||'';
-      playerDraftTeam=localStorage.getItem('ikt-family-player-team-setup-test')||'nextgen';
+      playerDraftName=localStorage.getItem('ikt-phrase-test-player-name')||localStorage.getItem('ikt-family-player-name-setup-test')||'';
+      playerDraftTeam=localStorage.getItem('ikt-phrase-test-player-team')||'nextgen';
     }catch(e){}
   }
   function renderPlayer(){
@@ -2941,8 +2941,8 @@
       }
       playerDirty=false;takeoverName='';
       try{
-        localStorage.setItem('ikt-integration-test-player-name',name);
-        localStorage.setItem('ikt-family-player-team-setup-test',team);
+        localStorage.setItem('ikt-phrase-test-player-name',name);
+        localStorage.setItem('ikt-phrase-test-player-team',team);
       }catch(e){}
       setPlayerMessage(playing?'You are in!':'Your name is saved. You are sitting out.');
       if(takeover)renderPlayer();

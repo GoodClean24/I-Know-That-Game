@@ -14,7 +14,7 @@
 (() => {
   'use strict';
 
-  const GAME_CODE = 'IKT_INTEGRATION_TEST_BUZZ_01';
+  const GAME_CODE = 'IKT_PHRASE_TEST_BUZZ_01';
   const PROVISIONAL_TIE_BAND_MS = 75;
   const SETTLEMENT_MS = 700;
   const READING_MS = 5000;
